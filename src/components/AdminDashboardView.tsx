@@ -6,20 +6,25 @@ import {
   Settings, Users, ShoppingBag, MessageSquare, PlusCircle, Search, Edit2, RotateCcw,
   Mail, Phone, MapPin, X, Loader2, Upload, FileSpreadsheet
 } from "lucide-react";
-import { Product, Order, Message, User } from "../types";
+import { Product, Order, Message, User, SeasonalBadgeType, SeasonalConfig, SantaOffer, RewardsConfig, RewardCalculationBasis, RewardRateType, ProductRewardSettings } from "../types";
+import { DEFAULT_SEASONAL_CONFIG, DEFAULT_SANTA_OFFERS, SEASONAL_BADGE_OPTIONS, sanitizeSeasonalConfig } from "../config/seasonal";
+import { DEFAULT_REWARDS_CONFIG, BASIS_LABELS, RULE_SOURCE_LABELS, calculateOrderRewards, sanitizeProductRewardSettings, sanitizeRewardsConfig } from "../utils/rewards";
 import PushAdvertisementsPanel from "./PushAdvertisementsPanel";
 import DeliveryTeamPanel from "./DeliveryTeamPanel";
+import AdminRewardsPanel from "./admin/AdminRewardsPanel";
 import { BulkProductImportModal } from "./BulkProductImportModal";
+import { cachedFetchJson, invalidateApiCache, isRateLimited, markRateLimited } from "../lib/apiCache";
 
 export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page: string, params?: any) => void }) {
-  const [activeTab, setActiveTab] = React.useState<"stats" | "products" | "orders" | "messages" | "users" | "coupons" | "marquee" | "storage" | "settings" | "offline-bill" | "advertisement" | "delivery-team">("stats");
+  const [activeTab, setActiveTab] = React.useState<"stats" | "products" | "orders" | "messages" | "users" | "coupons" | "marquee" | "storage" | "settings" | "rewards" | "offline-bill" | "advertisement" | "delivery-team">("stats");
+  const [rewardsConfig, setRewardsConfig] = React.useState<RewardsConfig>(DEFAULT_REWARDS_CONFIG);
   const [token, setToken] = React.useState<string | null>(null);
 
   // Offline Bill States
   const [offlineCustName, setOfflineCustName] = React.useState("");
   const [offlineCustPhone, setOfflineCustPhone] = React.useState("");
   const [offlineCustEmail, setOfflineCustEmail] = React.useState("");
-  const [offlineShopDivision, setOfflineShopDivision] = React.useState<"medicals" | "stationery" | "mixed">("mixed");
+  const [offlineShopDivision, setOfflineShopDivision] = React.useState<"stationery" | "levra" | "mixed">("mixed");
   const [offlineItems, setOfflineItems] = React.useState<Array<{ name: string; quantity: number; unitPrice: number; isCustomItem: boolean }>>([]);
   
   const [offlineSearch, setOfflineSearch] = React.useState("");
@@ -283,6 +288,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
   const [shippingCostPerKm, setShippingCostPerKm] = React.useState(15);
   const [deliveryDistanceKms, setDeliveryDistanceKms] = React.useState(10);
   const [gstPercentage, setGstPercentage] = React.useState(5);
+  const [seasonalConfig, setSeasonalConfig] = React.useState<SeasonalConfig>({ ...DEFAULT_SEASONAL_CONFIG });
   const [settingsLoading, setSettingsLoading] = React.useState(false);
   const [settingsSuccess, setSettingsSuccess] = React.useState("");
 
@@ -407,11 +413,16 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
             body: JSON.stringify(change.payload)
           });
         } else if (change.type === "update_settings") {
-          await fetch("/api/admin/settings", {
+          const settingsRes = await fetch("/api/admin/settings", {
             method: "PUT",
             headers,
             body: JSON.stringify(change.payload)
           });
+          if (settingsRes.ok && change.payload?.seasonalConfig) {
+            window.dispatchEvent(
+              new CustomEvent("januzen:seasonal-updated", { detail: change.payload.seasonalConfig })
+            );
+          }
         } else if (change.type === "update_order_status") {
           await fetch(`/api/admin/orders/${change.payload.id}/status`, {
             method: "PUT",
@@ -433,6 +444,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
       setDraftSubmitProgress("Syncing final updated database parameters...");
       setDraftChanges([]);
+      invalidateApiCache();
       await fetchAllData(token || "");
       (window as any).showToast?.("All pending changes have been successfully committed and published to the database!", "success");
     } catch (err) {
@@ -480,7 +492,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
   const [formDesc, setFormDesc] = React.useState("");
   const [formPrice, setFormPrice] = React.useState("");
   const [formCategory, setFormCategory] = React.useState("");
-  const [formShop, setFormShop] = React.useState<"medicals" | "stationery" | "levra">("medicals");
+  const [formShop, setFormShop] = React.useState<"stationery" | "levra">("stationery");
   const [formStock, setFormStock] = React.useState("");
   const [formBrand, setFormBrand] = React.useState("");
   const [formPricePerPiece, setFormPricePerPiece] = React.useState("");
@@ -489,60 +501,81 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
   const [formImage, setFormImage] = React.useState("");
   const [formTags, setFormTags] = React.useState("");
   const [formFeatured, setFormFeatured] = React.useState(false);
+  const [formSeasonalBadge, setFormSeasonalBadge] = React.useState<SeasonalBadgeType>("");
+  const [formMrp, setFormMrp] = React.useState("");
+  const [formRewardEnabled, setFormRewardEnabled] = React.useState<"inherit" | "enabled" | "disabled">("inherit");
+  const [formRewardExcluded, setFormRewardExcluded] = React.useState(false);
+  const [formRewardBasis, setFormRewardBasis] = React.useState<RewardCalculationBasis | "">("");
+  const [formRewardRateType, setFormRewardRateType] = React.useState<RewardRateType | "">("");
+  const [formRewardRateValue, setFormRewardRateValue] = React.useState("");
+  const [formRewardFixedPoints, setFormRewardFixedPoints] = React.useState("");
+  const [formRewardMaxPoints, setFormRewardMaxPoints] = React.useState("");
   const [isUploading, setIsUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState("");
 
+  const fetchInFlightRef = React.useRef(false);
+
   // Load everything
   const fetchAllData = React.useCallback(async (userToken: string, skipSpinner = false) => {
+    if (fetchInFlightRef.current) return;
+    if (skipSpinner && isRateLimited()) return;
+    fetchInFlightRef.current = true;
     if (!skipSpinner) {
       setLoading(true);
     }
+    const adminFetch = async (url: string, opts?: RequestInit) => {
+      const res = await fetch(url, opts);
+      if (res.status === 429) {
+        markRateLimited(60_000);
+        throw Object.assign(new Error("RATE_LIMITED"), { status: 429 });
+      }
+      return res;
+    };
     try {
       const headers = { "Authorization": `Bearer ${userToken}` };
       
       // Load stats
-      const statsRes = await fetch("/api/admin/stats", { headers });
+      const statsRes = await adminFetch("/api/admin/stats", { headers });
       if (statsRes.ok) {
         setStats(await statsRes.json());
       }
 
       // Load products
-      const prodRes = await fetch("/api/products?limit=200"); // load all including inactives
+      const prodRes = await adminFetch("/api/products?limit=200");
       if (prodRes.ok) {
         const prodData = await prodRes.json();
         setProducts(prodData.products || []);
       }
 
       // Load orders
-      const orderRes = await fetch("/api/admin/orders", { headers });
+      const orderRes = await adminFetch("/api/admin/orders", { headers });
       if (orderRes.ok) {
         setOrders(await orderRes.json());
       }
 
       // Load messages
-      const msgRes = await fetch("/api/admin/messages", { headers });
+      const msgRes = await adminFetch("/api/admin/messages", { headers });
       if (msgRes.ok) {
         setMessages(await msgRes.json());
       }
 
       // Load users
-      const userRes = await fetch("/api/admin/users", { headers });
+      const userRes = await adminFetch("/api/admin/users", { headers });
       if (userRes.ok) {
         setUsers(await userRes.json());
       }
 
       // Load coupons
-      const couponsRes = await fetch("/api/admin/coupons", { headers });
+      const couponsRes = await adminFetch("/api/admin/coupons", { headers });
       if (couponsRes.ok) {
         const couponsData = await couponsRes.json();
         setCoupons(couponsData.coupons || []);
       }
 
-      // Load marquee text (only on initial load or manual refresh, never during background interval to avoid losing typing drafts)
+      // Load marquee text (only on initial load or manual refresh)
       if (!skipSpinner) {
-        const marqueeRes = await fetch("/api/public/marquee");
-        if (marqueeRes.ok) {
-          const marqueeData = await marqueeRes.json();
+        const marqueeData = await cachedFetchJson<{ marquee?: string; speed?: number }>("/api/public/marquee", { ttlMs: 60_000 });
+        if (marqueeData) {
           setMarqueeText(marqueeData.marquee || "");
           if (marqueeData.speed !== undefined) {
             setMarqueeSpeed(marqueeData.speed);
@@ -551,29 +584,39 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
       }
 
       // Load storage usage info
-      const storageRes = await fetch("/api/admin/storage-usage", { headers });
+      const storageRes = await adminFetch("/api/admin/storage-usage", { headers });
       if (storageRes.ok) {
         setStorageData(await storageRes.json());
       }
 
       // Load purge audit logs
-      const auditRes = await fetch("/api/admin/audit-logs", { headers });
+      const auditRes = await adminFetch("/api/admin/audit-logs", { headers });
       if (auditRes.ok) {
         setAuditLogs(await auditRes.json());
       }
 
-      // Load cost & GST system settings
-      const settingsRes = await fetch("/api/settings");
-      if (settingsRes.ok) {
-        const settingsData = await settingsRes.json();
-        setShippingCostPerKm(settingsData.shippingCostPerKm || 15);
-        setDeliveryDistanceKms(settingsData.deliveryDistanceKms || 10);
-        setGstPercentage(settingsData.gstPercentage || 5);
+      // Load cost, GST & seasonal settings only on initial load or manual refresh so live edits aren't overwritten
+      if (!skipSpinner) {
+        const settingsData = await cachedFetchJson<any>("/api/settings", { ttlMs: 60_000 });
+        if (settingsData) {
+          setShippingCostPerKm(settingsData.shippingCostPerKm || 15);
+          setDeliveryDistanceKms(settingsData.deliveryDistanceKms || 10);
+          setGstPercentage(settingsData.gstPercentage || 5);
+          if (settingsData.seasonalConfig) {
+            setSeasonalConfig(sanitizeSeasonalConfig(settingsData.seasonalConfig));
+          }
+          if (settingsData.rewardsConfig) {
+            setRewardsConfig(sanitizeRewardsConfig(settingsData.rewardsConfig));
+          }
+        }
       }
 
-    } catch (err) {
-      console.error("Critical: failed to fetch admin stats data grids:", err);
+    } catch (err: any) {
+      if (err?.status !== 429) {
+        console.error("Critical: failed to fetch admin stats data grids:", err);
+      }
     } finally {
+      fetchInFlightRef.current = false;
       if (!skipSpinner) {
         setLoading(false);
       }
@@ -585,13 +628,15 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
     setToken(savedToken);
     if (savedToken) {
       fetchAllData(savedToken, false);
-      // Real-time auto-refresh admin stats, items, and orders data grids every 6 seconds, but pause if draft changes exist
+      // Gentle auto-refresh every 2 minutes only when tab is visible, not rate-limited, and no unsaved drafts exist
       const interval = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
+        if (isRateLimited()) return;
         if (draftChangesRef.current.length > 0) {
           return; // pause background auto-refresh to prevent overwriting local drafts
         }
         fetchAllData(savedToken, true);
-      }, 6000);
+      }, 120_000);
       return () => clearInterval(interval);
     }
   }, [fetchAllData]);
@@ -685,7 +730,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
     setFormDesc("");
     setFormPrice("");
     setFormCategory("");
-    setFormShop("medicals");
+    setFormShop("stationery");
     setFormStock("");
     setFormBrand("JANUZEN");
     setFormPricePerPiece("");
@@ -694,6 +739,15 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
     setFormImage("");
     setFormTags("");
     setFormFeatured(false);
+    setFormSeasonalBadge("");
+    setFormMrp("");
+    setFormRewardEnabled("inherit");
+    setFormRewardExcluded(false);
+    setFormRewardBasis("");
+    setFormRewardRateType("");
+    setFormRewardRateValue("");
+    setFormRewardFixedPoints("");
+    setFormRewardMaxPoints("");
     setIsUploading(false);
     setUploadError("");
     setShowFormModal(true);
@@ -714,6 +768,22 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
     setFormImage(p.image);
     setFormTags(p.tags.join(", "));
     setFormFeatured(p.featured);
+    setFormSeasonalBadge(p.seasonalBadge || "");
+    setFormMrp(p.mrp ? String(p.mrp) : "");
+    const rs = p.rewardSettings;
+    setFormRewardEnabled(
+      rs?.enabled === true ? "enabled" : rs?.enabled === false ? "disabled" : "inherit"
+    );
+    setFormRewardExcluded(Boolean(rs?.explicitlyExcluded));
+    setFormRewardBasis(rs?.basis || "");
+    setFormRewardRateType(rs?.rateType || "");
+    setFormRewardRateValue(rs?.rateValue !== undefined ? String(rs.rateValue) : "");
+    setFormRewardFixedPoints(rs?.fixedPoints !== undefined ? String(rs.fixedPoints) : "");
+    setFormRewardMaxPoints(
+      rs?.maxPointsPerProduct !== undefined && rs?.maxPointsPerProduct !== null
+        ? String(rs.maxPointsPerProduct)
+        : ""
+    );
     setIsUploading(false);
     setUploadError("");
     setShowFormModal(true);
@@ -725,11 +795,25 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
     const resolvedUnits = Number(formTotalUnitsAvailable) || 0;
     const computedStock = resolvedPieces * resolvedUnits;
     const computedPrice = (Number(formPricePerPiece) || Number(formPrice)) * resolvedPieces;
+    const finalSellingPrice = computedPrice || Number(formPrice);
+    const parsedMrp = formMrp.trim() !== "" ? Math.max(finalSellingPrice, Number(formMrp) || 0) : undefined;
+
+    const rawRewardSettings: ProductRewardSettings = {
+      ...(formRewardEnabled === "enabled" ? { enabled: true } : formRewardEnabled === "disabled" ? { enabled: false } : {}),
+      ...(formRewardExcluded ? { explicitlyExcluded: true } : { explicitlyExcluded: false }),
+      ...(formRewardBasis ? { basis: formRewardBasis } : {}),
+      ...(formRewardRateType ? { rateType: formRewardRateType } : {}),
+      ...(formRewardRateValue.trim() !== "" ? { rateValue: Math.max(0, Number(formRewardRateValue) || 0) } : {}),
+      ...(formRewardFixedPoints.trim() !== "" ? { fixedPoints: Math.max(0, Math.floor(Number(formRewardFixedPoints) || 0)) } : {}),
+      ...(formRewardMaxPoints.trim() !== "" ? { maxPointsPerProduct: Math.max(0, Math.floor(Number(formRewardMaxPoints) || 0)) } : { maxPointsPerProduct: null }),
+    };
+    const sanitizedRewardSettings = sanitizeProductRewardSettings(rawRewardSettings);
 
     const payload = {
       name: formName,
       description: formDesc,
-      price: computedPrice || Number(formPrice),
+      price: finalSellingPrice,
+      mrp: parsedMrp,
       category: formCategory,
       shop: formShop,
       stock: computedStock || Number(formStock),
@@ -740,7 +824,9 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
       brand: formBrand || "JANUZEN",
       pricePerPiece: Number(formPricePerPiece) || Number(formPrice),
       piecesPerUnit: resolvedPieces,
-      totalUnitsAvailable: resolvedUnits
+      totalUnitsAvailable: resolvedUnits,
+      seasonalBadge: formSeasonalBadge,
+      rewardSettings: sanitizedRewardSettings
     };
 
     if (editingProduct) {
@@ -1066,7 +1152,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
       {/* Dashboard Top Navigation bar with summary icons */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8 border-b border-gray-150 pb-5">
         <div>
-          <span className="text-xs uppercase font-mono tracking-widest text-[#D4820A] font-bold">ADMINISTRATION CONTROL CABINET</span>
+          <span className="text-xs uppercase font-mono tracking-widest text-[#E5A63B] font-bold">ADMINISTRATION CONTROL CABINET</span>
           <h1 className="font-serif text-3xl font-black text-gray-950 flex items-center gap-2">
             <Settings className="h-7 w-7 text-slate-800 animate-spin-slow" />
             JANUZEN Control Center
@@ -1075,17 +1161,17 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
         
         {/* Rapid selectors menu */}
         <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl">
-          {(["stats", "products", "orders", "messages", "users", "coupons", "marquee", "storage", "settings", "offline-bill", "advertisement", "delivery-team"] as const).map((tab) => (
+          {(["stats", "products", "orders", "messages", "users", "coupons", "marquee", "storage", "settings", "rewards", "offline-bill", "advertisement", "delivery-team"] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
               className={`px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-lg transition-all capitalize cursor-pointer ${
                 activeTab === tab 
-                  ? "bg-[#0D1B2A] text-white shadow-sm" 
+                  ? "bg-[#182A3A] text-white shadow-sm" 
                   : "text-gray-500 hover:text-black hover:bg-white/50"
               }`}
             >
-              {tab === "stats" ? "Analytics Stats" : tab === "marquee" ? "Edit Marquee" : tab === "storage" ? "Storage Guardrails" : tab === "settings" ? "GST & Shipping" : tab === "offline-bill" ? "Offline Bill" : tab === "advertisement" ? "Push Ads" : tab === "delivery-team" ? "Delivery Team" : tab}
+              {tab === "stats" ? "Analytics Stats" : tab === "marquee" ? "Edit Marquee" : tab === "storage" ? "Storage Guardrails" : tab === "settings" ? "GST & Shipping" : tab === "rewards" ? "Rewards" : tab === "offline-bill" ? "Offline Bill" : tab === "advertisement" ? "Push Ads" : tab === "delivery-team" ? "Delivery Team" : tab}
             </button>
           ))}
         </div>
@@ -1093,7 +1179,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
       {loading ? (
         <div className="py-24 text-center">
-          <Loader2 className="h-10 w-10 animate-spin text-[#0D1B2A] mx-auto" />
+          <Loader2 className="h-10 w-10 animate-spin text-[#182A3A] mx-auto" />
           <p className="mt-4 text-xs font-mono text-gray-400">Synchronizing master administrator files...</p>
         </div>
       ) : (
@@ -1105,17 +1191,17 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
               {/* Stat Counters Row */}
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-white border border-gray-200/80 p-5 rounded-2xl shadow-sm text-center">
-                  <ShoppingBag className="h-6 w-6 text-[#0F9B8E] mx-auto mb-2" />
+                  <ShoppingBag className="h-6 w-6 text-[#245B7A] mx-auto mb-2" />
                   <span className="text-[10px] text-gray-400 font-mono uppercase font-bold block">Consolidated Sales</span>
                   <span className="font-serif text-3xl font-black text-slate-900 block mt-1">{stats.metrics.totalOrders}</span>
                 </div>
                 <div className="bg-white border border-gray-200/80 p-5 rounded-2xl shadow-sm text-center">
                   <TrendingUp className="h-6 w-6 text-emerald-600 mx-auto mb-2" />
                   <span className="text-[10px] text-gray-400 font-mono uppercase font-bold block">Gross Revenue</span>
-                  <span className="font-serif text-3xl font-black text-[#0D1B2A] block mt-1">₹{stats.metrics.revenue.toFixed(2)}</span>
+                  <span className="font-serif text-3xl font-black text-[#182A3A] block mt-1">₹{stats.metrics.revenue.toFixed(2)}</span>
                 </div>
                 <div className="bg-white border border-gray-200/80 p-5 rounded-2xl shadow-sm text-center">
-                  <Users className="h-6 w-6 text-[#D4820A] mx-auto mb-2" />
+                  <Users className="h-6 w-6 text-[#E5A63B] mx-auto mb-2" />
                   <span className="text-[10px] text-gray-400 font-mono uppercase font-bold block">Users Registered</span>
                   <span className="font-serif text-3xl font-black text-slate-900 block mt-1">{stats.metrics.totalUsers}</span>
                 </div>
@@ -1134,7 +1220,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                 {/* Visual tables: Low stock alerts */}
                 <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-4">
-                  <h3 className="font-serif text-lg font-extrabold text-[#0D1B2A] border-b border-gray-100 pb-3 flex items-center gap-2">
+                  <h3 className="font-serif text-lg font-extrabold text-[#182A3A] border-b border-gray-100 pb-3 flex items-center gap-2">
                     <AlertCircle className="h-5 w-5 text-red-500" />
                     Low Stock Restock Alerts (stock &lt; 5)
                   </h3>
@@ -1162,7 +1248,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
                 {/* Recent Orders log */}
                 <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-4">
-                  <h3 className="font-serif text-lg font-extrabold text-[#0D1B2A] border-b border-gray-100 pb-3 flex items-center gap-2">
+                  <h3 className="font-serif text-lg font-extrabold text-[#182A3A] border-b border-gray-100 pb-3 flex items-center gap-2">
                     <ShoppingBag className="h-5 w-5 text-emerald-600" />
                     Recent Live Store Dispatches
                   </h3>
@@ -1174,7 +1260,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                           <span className="text-gray-400 font-mono text-[10px] block">{o.userName} • {o.items.length} positions</span>
                         </div>
                         <div className="text-right">
-                          <span className="font-mono font-extrabold text-[#0D1B2A] block">₹{o.totals.total.toFixed(2)}</span>
+                          <span className="font-mono font-extrabold text-[#182A3A] block">₹{o.totals.total.toFixed(2)}</span>
                           <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
                             o.status === "Delivered" ? "bg-emerald-50 text-emerald-800 border border-emerald-250" : "bg-blue-50 text-blue-800 border border-blue-200"
                           }`}>
@@ -1213,7 +1299,6 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                     className="bg-slate-50 border border-gray-200 text-xs py-2 px-3 rounded-lg focus:outline-none cursor-pointer"
                   >
                     <option value="">All Divisions</option>
-                    <option value="medicals">Nuthan Medicals</option>
                     <option value="stationery">JA Stationery</option>
                     <option value="levra">Levra Essentials</option>
                   </select>
@@ -1269,12 +1354,10 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
                           <td className="p-4 capitalize">
                             <span className={`px-2 py-0.5 text-[9px] font-bold rounded-md ${
-                              p.shop === "medicals" ? "bg-teal-50 text-teal-800" :
                               p.shop === "stationery" ? "bg-amber-50 text-amber-800" :
-                              p.shop === "levra" ? "bg-indigo-50 text-indigo-800" :
-                              "bg-slate-100 text-slate-800"
+                              "bg-indigo-50 text-indigo-800"
                             }`}>
-                              {p.shop === "medicals" ? "Nuthan Medicals" : p.shop === "stationery" ? "JA Stationery" : p.shop === "levra" ? "Levra Essentials" : p.shop}
+                              {p.shop === "stationery" ? "JA Stationery" : "Levra Essentials"}
                             </span>
                           </td>
 
@@ -1330,7 +1413,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
           {/* TAB 3: ORDERS DISPATCH */}
           {activeTab === "orders" && (
             <div className="bg-white border border-gray-150 rounded-2xl shadow-sm space-y-6 p-6">
-              <h2 className="font-serif text-lg font-bold text-[#0D1B2A] border-b border-gray-100 pb-3">Logistics Dispatch Center</h2>
+              <h2 className="font-serif text-lg font-bold text-[#182A3A] border-b border-gray-100 pb-3">Logistics Dispatch Center</h2>
 
               {orders.length === 0 ? (
                 <p className="text-sm text-gray-400 font-mono">No order logs recorded in server register.</p>
@@ -1408,7 +1491,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                           {o.status !== "Delivered" && o.status !== "Cancelled" && (
                             <button
                               onClick={() => onNavigate?.("live-tracking", { orderId: o.id })}
-                              className="w-full sm:w-36 p-1.5 bg-[#0F9B8E] hover:bg-[#0C7C72] text-white rounded text-[10px] font-bold font-mono tracking-wider text-center cursor-pointer shadow-sm transition-all mt-0.5"
+                              className="w-full sm:w-36 p-1.5 bg-[#245B7A] hover:bg-[#1D4C66] text-white rounded text-[10px] font-bold font-mono tracking-wider text-center cursor-pointer shadow-sm transition-all mt-0.5"
                             >
                               📍 LIVE TRACK MAP
                             </button>
@@ -1430,7 +1513,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
           {/* TAB 4: ENQUIRIES INBOX */}
           {activeTab === "messages" && (
             <div className="bg-white border border-gray-150 rounded-2xl shadow-sm p-6 space-y-6">
-              <h2 className="font-serif text-lg font-bold text-[#0D1B2A] border-b border-gray-100 pb-3">Enquiries Registry Inbox</h2>
+              <h2 className="font-serif text-lg font-bold text-[#182A3A] border-b border-gray-100 pb-3">Enquiries Registry Inbox</h2>
 
               {messages.length === 0 ? (
                 <p className="text-sm text-gray-400 font-mono">No customer enquiries received.</p>
@@ -1441,11 +1524,10 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                       <div className="space-y-1 max-w-xl">
                         <div className="flex flex-wrap items-baseline gap-2">
                           <span className={`px-2 py-0.5 rounded text-[8px] font-bold tracking-widest uppercase ${
-                            m.shop === "medicals" ? "bg-teal-50 text-teal-800 border border-teal-200" :
                             m.shop === "stationery" ? "bg-amber-50 text-amber-800 border border-amber-200" :
-                            "bg-slate-100 text-slate-800"
+                            "bg-indigo-50 text-indigo-800 border border-indigo-200"
                           }`}>
-                            {m.shop}
+                            {m.shop === "stationery" ? "JA Stationery" : "Levra Essentials"}
                           </span>
                           {!m.isRead && (
                             <span className="px-1.5 py-0.5 bg-indigo-600 text-white font-black rounded text-[8px] tracking-wider animate-pulse uppercase">NEW</span>
@@ -1491,7 +1573,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 border-b-0">
               {/* Left Column: Broadcast Notification Form */}
               <div className="lg:col-span-1 bg-white border border-gray-150 rounded-2xl p-6 shadow-sm space-y-4 h-fit">
-                <h3 className="font-serif text-base font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                <h3 className="font-serif text-base font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                   Unified Broadcast Center
                 </h3>
                 <p className="text-[11px] text-gray-500 leading-relaxed font-sans">
@@ -1542,7 +1624,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                   <button
                     type="submit"
                     disabled={broadcastStatus === "dispatching"}
-                    className="w-full bg-[#0D1B2A] hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider py-3 rounded-lg shadow-sm transition-all cursor-pointer"
+                    className="w-full bg-[#182A3A] hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider py-3 rounded-lg shadow-sm transition-all cursor-pointer"
                   >
                     Broadcast to All Customers
                   </button>
@@ -1551,14 +1633,14 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
               {/* Right Column: User Directory */}
               <div className="lg:col-span-2 bg-white border border-gray-150 rounded-2xl p-6 shadow-sm space-y-4">
-                <h3 className="font-serif text-lg font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                <h3 className="font-serif text-lg font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                   Central User Directory Ledger
                 </h3>
                 <div className="divide-y divide-gray-100 max-h-[500px] overflow-y-auto">
                   {users.map((u) => (
                     <div key={u.id} className="py-3 flex justify-between items-center text-xs font-mono">
                       <div className="space-y-0.5">
-                        <span className="font-bold text-[#0D1B2A] block text-sm">{u.name}</span>
+                        <span className="font-bold text-[#182A3A] block text-sm">{u.name}</span>
                         <span className="text-gray-400 font-mono text-[10px] block">{u.email} • {u.phone || "No phone"}</span>
                         {u.address && <p className="text-[10px] text-gray-500 font-sans">{u.address}</p>}
                       </div>
@@ -1590,7 +1672,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
               {/* Left Column: Create Coupon Form */}
               <div className="lg:col-span-1 bg-white border border-gray-150 rounded-2xl p-6 shadow-sm space-y-4 h-fit">
-                <h3 className="font-serif text-lg font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                <h3 className="font-serif text-lg font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                   Generate Code Profile
                 </h3>
                 <form onSubmit={handleCreateCoupon} className="space-y-4 text-xs font-mono">
@@ -1614,7 +1696,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                         onClick={() => setNewCouponType("percentage")}
                         className={`p-2 rounded-lg text-xs font-bold border transition-all ${
                           newCouponType === "percentage"
-                            ? "bg-[#0D1B2A] text-white border-[#0D1B2A]"
+                            ? "bg-[#182A3A] text-white border-[#182A3A]"
                             : "bg-slate-50 border-gray-200 text-gray-700 hover:bg-slate-100"
                         }`}
                       >
@@ -1625,7 +1707,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                         onClick={() => setNewCouponType("fixed")}
                         className={`p-2 rounded-lg text-xs font-bold border transition-all ${
                           newCouponType === "fixed"
-                            ? "bg-[#0D1B2A] text-white border-[#0D1B2A]"
+                            ? "bg-[#182A3A] text-white border-[#182A3A]"
                             : "bg-slate-50 border-gray-200 text-gray-700 hover:bg-slate-100"
                         }`}
                       >
@@ -1671,7 +1753,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
               {/* Right Column: Listing Active/Inactive Coupons */}
               <div className="lg:col-span-2 bg-white border border-gray-150 rounded-2xl p-6 shadow-sm space-y-4">
-                <h3 className="font-serif text-lg font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                <h3 className="font-serif text-lg font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                   Active Coupons Registry
                 </h3>
                 {coupons.length === 0 ? (
@@ -1682,7 +1764,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                       <div key={c.id || c.code} className="py-4 flex justify-between items-center text-xs font-mono">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="bg-[#D4820A]/10 text-[#D4820A] text-sm font-extrabold px-3 py-1 rounded-md border border-[#D4820A]/20">
+                            <span className="bg-[#E5A63B]/10 text-[#E5A63B] text-sm font-extrabold px-3 py-1 rounded-md border border-[#E5A63B]/20">
                               {c.code}
                             </span>
                             <span className="px-1.5 py-0.5 text-[8px] bg-emerald-100 text-emerald-800 rounded font-black upper border border-emerald-200">
@@ -1713,7 +1795,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
           {/* TAB 7: EDIT MARQUEE */}
           {activeTab === "marquee" && (
             <div className="bg-white border border-gray-150 rounded-2xl p-6 shadow-sm max-w-2xl mx-auto space-y-6">
-              <h2 className="font-serif text-lg font-bold text-[#0D1B2A] border-b border-gray-100 pb-3">Scrolling Header Banner Marquee Settings</h2>
+              <h2 className="font-serif text-lg font-bold text-[#182A3A] border-b border-gray-100 pb-3">Scrolling Header Banner Marquee Settings</h2>
               
               <div className="space-y-4 font-mono text-xs">
                 <div className="space-y-2">
@@ -1797,8 +1879,8 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 {/* 512MB Capacity Gauge Widget */}
                 <div className="lg:col-span-2 bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-6">
                   <div>
-                    <span className="text-xs font-mono uppercase tracking-widest text-[#0D1B2A] font-bold">DATABASE CAP CAPACITY GAUGE</span>
-                    <h3 className="font-serif text-lg font-black text-[#0D1B2A] mt-1">Live Free Tier 512MB Allocation Tracker</h3>
+                    <span className="text-xs font-mono uppercase tracking-widest text-[#182A3A] font-bold">DATABASE CAP CAPACITY GAUGE</span>
+                    <h3 className="font-serif text-lg font-black text-[#182A3A] mt-1">Live Free Tier 512MB Allocation Tracker</h3>
                   </div>
 
                   {storageData ? (
@@ -1835,7 +1917,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                         </div>
                         <div className="bg-slate-50 p-3 rounded-xl border border-gray-200">
                           <span className="text-gray-400 block text-[9px] uppercase">PERSISTENT ENGINE</span>
-                          <span className="font-bold text-[#0D1B2A]">{storageData.databaseMode}</span>
+                          <span className="font-bold text-[#182A3A]">{storageData.databaseMode}</span>
                         </div>
                       </div>
                     </div>
@@ -1847,8 +1929,8 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 {/* Manual Cleanup block */}
                 <div className="lg:col-span-1 bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-4 flex flex-col justify-between">
                   <div>
-                    <span className="text-xs font-mono uppercase tracking-widest text-[#D4820A] font-bold">LIFECYCLE RETENTION RULES</span>
-                    <h3 className="font-serif text-base font-bold text-[#0D1B2A] mt-1">Manual Database Sweep Console</h3>
+                    <span className="text-xs font-mono uppercase tracking-widest text-[#E5A63B] font-bold">LIFECYCLE RETENTION RULES</span>
+                    <h3 className="font-serif text-base font-bold text-[#182A3A] mt-1">Manual Database Sweep Console</h3>
                     <p className="text-[11px] text-gray-550 leading-normal pt-1 font-sans">
                       Clears read notifications older than 30 days, unread elements older than 90 days, expired sessions, and promotional logs older than six months instantly.
                     </p>
@@ -1866,7 +1948,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                   <button
                     onClick={handleRunRetentionCleanSweep}
                     disabled={isRetentionLoading}
-                    className="w-full bg-[#0D1B2A] hover:bg-[#1B2A3D] text-white font-bold text-xs uppercase tracking-widest py-3.5 rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow"
+                    className="w-full bg-[#182A3A] hover:bg-[#1B2A3D] text-white font-bold text-xs uppercase tracking-widest py-3.5 rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow"
                   >
                     {isRetentionLoading ? (
                       <Loader2 className="h-4 w-4 animate-spin text-white" />
@@ -1884,7 +1966,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                   <div className="flex justify-between items-start border-b border-amber-200 pb-3">
                     <div>
                       <span className="text-[10px] bg-amber-500 text-white font-bold px-2 py-0.5 rounded uppercase">CASCADE DRY-RUN TEST</span>
-                      <h4 className="text-base font-serif font-black text-[#0D1B2A] mt-1 capitalize">
+                      <h4 className="text-base font-serif font-black text-[#182A3A] mt-1 capitalize">
                         Targeting {dryRunTarget.type === "user" ? "Customer" : "Product SKU"}: "{dryRunTarget.name}"
                       </h4>
                       <p className="text-gray-400 text-[10px] mt-0.5 font-mono">DB Reference Ref ID: {dryRunTarget.id}</p>
@@ -1985,7 +2067,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 
                 {/* Collection Metrics */}
                 <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-4">
-                  <h3 className="font-serif text-base font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                  <h3 className="font-serif text-base font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                     Storage Inventory Breakdown by Collection
                   </h3>
                   {storageData ? (
@@ -2015,7 +2097,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 {/* Growth Upgrader Predictive Solver slider */}
                 <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-4 flex flex-col justify-between">
                   <div>
-                    <h3 className="font-serif text-base font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                    <h3 className="font-serif text-base font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                       Interactive Upgrade Timeline Projection Solver
                     </h3>
                     <p className="text-[11px] text-gray-500 leading-normal pt-1 font-sans">
@@ -2078,7 +2160,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
               {/* Row 3: Purge Auditing Timelines */}
               <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm space-y-4">
-                <h3 className="font-serif text-base font-bold text-[#0D1B2A] border-b border-gray-100 pb-2">
+                <h3 className="font-serif text-base font-bold text-[#182A3A] border-b border-gray-100 pb-2">
                   Permanent Purge Verification & Audit Register
                 </h3>
 
@@ -2139,8 +2221,8 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
           {activeTab === "settings" && (
             <div className="bg-white border border-gray-150 p-6 sm:p-8 rounded-2xl shadow-sm space-y-8">
               <div>
-                <span className="text-xs font-mono uppercase tracking-widest text-[#D4820A] font-bold">LEDGER SETTINGS PANEL</span>
-                <h2 className="font-serif text-xl font-black text-[#0D1B2A] mt-1">GST & Shipping Rates Configuration</h2>
+                <span className="text-xs font-mono uppercase tracking-widest text-[#E5A63B] font-bold">LEDGER SETTINGS PANEL</span>
+                <h2 className="font-serif text-xl font-black text-[#182A3A] mt-1">GST & Shipping Rates Configuration</h2>
                 <p className="text-xs text-gray-500 mt-1">Configure live variables that calculate order pricing, surcharge taxes, and shipping expenses globally.</p>
               </div>
 
@@ -2158,7 +2240,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                     onChange={(e) => setGstPercentage(parseFloat(e.target.value) || 0)}
                   />
                   <p className="text-[11px] text-gray-500 font-sans leading-relaxed">
-                    Set the dynamic percentage of surcharge GST added in checkout payments. Under current drug regulatory protocols, standard medical supplies calculate at 5-12%.
+                    Set the dynamic percentage of surcharge GST added in checkout payments. Standard stationery and home utility goods calculate at 5-18%.
                   </p>
                 </div>
 
@@ -2204,21 +2286,263 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 </p>
               </div>
 
+              {/* Seasonal / Christmas Experience Controls */}
+              <div className="border-t border-gray-150 pt-6 space-y-4">
+                <div>
+                  <span className="text-xs font-mono uppercase tracking-widest text-[#C83E46] font-bold">SEASONAL THEME CONTROLS</span>
+                  <h3 className="font-serif text-lg font-bold text-[#182A3A] mt-1">Christmas Special Experience</h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Toggle seasonal decorations, hero imagery, snowfall, and cursor effects. Disable Christmas Mode after the season to return cleanly to the standard storefront.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(
+                    [
+                      { key: "christmasMode", label: "Christmas Mode", desc: "Master switch for all seasonal banners, badges, and sections" },
+                      { key: "christmasHeroEnabled", label: "Christmas Hero", desc: "Festive hero imagery, fairy lights, and seasonal headline" },
+                      { key: "snowfallEnabled", label: "Canvas Snowfall", desc: "Lightweight falling snow particles behind content" },
+                      { key: "festiveDecorationsEnabled", label: "Lights & Decorations", desc: "Twinkling fairy lights, evergreen sprigs, and dividers" },
+                      { key: "festiveCursorEnabled", label: "Snowflake Cursor Trail", desc: "Subtle desktop-only snowflake trail (auto-disabled on touch)" },
+                      { key: "peekingSantaEnabled", label: "Peeking Santa Offers", desc: "Animated Santa peeking from the edge announcing rotating offers" },
+                    ] as Array<{ key: Exclude<keyof SeasonalConfig, "santaOffers">; label: string; desc: string }>
+                  ).map((item) => {
+                    const checked = Boolean(seasonalConfig[item.key]);
+                    return (
+                      <label
+                        key={item.key}
+                        className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition-colors ${
+                          checked
+                            ? "border-[#176B50]/40 bg-[#E8F4EF]/55"
+                            : "border-gray-200 bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = { ...seasonalConfig, [item.key]: e.target.checked };
+                            setSeasonalConfig(next);
+                            window.dispatchEvent(new CustomEvent("januzen:seasonal-updated", { detail: next }));
+                          }}
+                          className="mt-0.5 h-4 w-4 rounded border-gray-300 text-[#176B50] focus:ring-[#176B50] cursor-pointer"
+                        />
+                        <div>
+                          <span className="block text-xs font-bold text-[#182A3A]">{item.label}</span>
+                          <span className="block text-[11px] text-gray-500 mt-0.5 leading-snug">{item.desc}</span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {/* Peeking Santa Offer Messages Editor */}
+                <div className="mt-5 rounded-xl border border-[#C83E46]/20 bg-[#FDF7F7] p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-mono uppercase tracking-widest text-[#C83E46] font-bold">
+                        PEEKING SANTA OFFERS ({(seasonalConfig.santaOffers || []).filter((o) => o.active && o.message.trim()).length} ACTIVE)
+                      </span>
+                      <h4 className="text-sm font-bold text-[#182A3A] mt-0.5">
+                        Offer Speech Bubbles
+                      </h4>
+                      <p className="text-[11px] text-gray-600">
+                        Manage the rotating messages Santa announces from the screen edge. Max 12 offers, up to 140 characters each.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextOffers = DEFAULT_SANTA_OFFERS.map((o) => ({ ...o }));
+                          const next = { ...seasonalConfig, santaOffers: nextOffers };
+                          setSeasonalConfig(next);
+                          window.dispatchEvent(new CustomEvent("januzen:seasonal-updated", { detail: next }));
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[11px] font-bold text-[#182A3A] hover:bg-gray-50 transition-colors"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Reset Defaults</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(seasonalConfig.santaOffers || []).length >= 12}
+                        onClick={() => {
+                          const current = seasonalConfig.santaOffers || [];
+                          if (current.length >= 12) return;
+                          const newOffer: SantaOffer = {
+                            id: `offer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            badge: "HOLIDAY OFFER",
+                            message: "Free delivery on orders above ₹1,000 across Hyderabad.",
+                            ctaLabel: "Shop Now",
+                            targetPage: "stationery",
+                            active: true,
+                          };
+                          const next = { ...seasonalConfig, santaOffers: [...current, newOffer] };
+                          setSeasonalConfig(next);
+                          window.dispatchEvent(new CustomEvent("januzen:seasonal-updated", { detail: next }));
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#B82931] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#9E2229] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      >
+                        <PlusCircle className="h-3.5 w-3.5" />
+                        <span>Add Offer</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {(seasonalConfig.santaOffers || []).length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-gray-300 bg-white/80 p-5 text-center text-xs text-gray-500">
+                      No Santa offers configured yet. Click &quot;Add Offer&quot; or &quot;Reset Defaults&quot; to add festive announcements.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {(seasonalConfig.santaOffers || []).map((offer, idx) => {
+                        const updateOffer = (patch: Partial<SantaOffer>) => {
+                          const nextOffers = (seasonalConfig.santaOffers || []).map((o) =>
+                            o.id === offer.id ? { ...o, ...patch } : o
+                          );
+                          const next = { ...seasonalConfig, santaOffers: nextOffers };
+                          setSeasonalConfig(next);
+                          window.dispatchEvent(new CustomEvent("januzen:seasonal-updated", { detail: next }));
+                        };
+                        const removeOffer = () => {
+                          const nextOffers = (seasonalConfig.santaOffers || []).filter((o) => o.id !== offer.id);
+                          const next = { ...seasonalConfig, santaOffers: nextOffers };
+                          setSeasonalConfig(next);
+                          window.dispatchEvent(new CustomEvent("januzen:seasonal-updated", { detail: next }));
+                        };
+
+                        return (
+                          <div
+                            key={offer.id}
+                            className={`rounded-xl border p-3.5 bg-white space-y-3 transition-opacity ${
+                              offer.active ? "border-gray-200" : "border-gray-200 opacity-65"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#182A3A]">
+                                <input
+                                  type="checkbox"
+                                  checked={offer.active}
+                                  onChange={(e) => updateOffer({ active: e.target.checked })}
+                                  className="h-4 w-4 rounded border-gray-300 text-[#176B50] focus:ring-[#176B50] cursor-pointer"
+                                />
+                                <span>Offer #{idx + 1}</span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                    offer.active
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-gray-100 text-gray-500"
+                                  }`}
+                                >
+                                  {offer.active ? "Live" : "Paused"}
+                                </span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={removeOffer}
+                                aria-label={`Remove offer ${idx + 1}`}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 transition-colors"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                              <div className="md:col-span-3 space-y-1">
+                                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                  Badge
+                                </label>
+                                <input
+                                  type="text"
+                                  maxLength={32}
+                                  placeholder="HOLIDAY OFFER"
+                                  value={offer.badge || ""}
+                                  onChange={(e) => updateOffer({ badge: e.target.value })}
+                                  className="w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs text-[#182A3A] focus:border-[#245B7A] focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="md:col-span-4 space-y-1">
+                                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                  Button Label
+                                </label>
+                                <input
+                                  type="text"
+                                  maxLength={28}
+                                  placeholder="Shop Now"
+                                  value={offer.ctaLabel || ""}
+                                  onChange={(e) => updateOffer({ ctaLabel: e.target.value })}
+                                  className="w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs text-[#182A3A] focus:border-[#245B7A] focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="md:col-span-5 space-y-1">
+                                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                  Destination Page
+                                </label>
+                                <select
+                                  value={offer.targetPage || "stationery"}
+                                  onChange={(e) =>
+                                    updateOffer({
+                                      targetPage: e.target.value as SantaOffer["targetPage"],
+                                    })
+                                  }
+                                  className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-[#182A3A] focus:border-[#245B7A] focus:outline-none"
+                                >
+                                  <option value="stationery">JA Stationery</option>
+                                  <option value="levra">Levra Essentials</option>
+                                  <option value="home">Homepage</option>
+                                  <option value="contact">Contact / Bulk Quote</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between">
+                                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                  Offer Message
+                                </label>
+                                <span className="text-[10px] font-mono text-gray-400">
+                                  {(offer.message || "").length}/140
+                                </span>
+                              </div>
+                              <input
+                                type="text"
+                                maxLength={140}
+                                placeholder="e.g. Free delivery on orders above ₹1,000 across Hyderabad."
+                                value={offer.message}
+                                onChange={(e) => updateOffer({ message: e.target.value })}
+                                className="w-full rounded-lg border border-gray-200 px-2.5 py-2 text-xs text-[#182A3A] focus:border-[#245B7A] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
                   style={{ cursor: "pointer" }}
                   onClick={() => {
+                    const activeOfferCount = (seasonalConfig.santaOffers || []).filter(
+                      (o) => o.active && o.message.trim()
+                    ).length;
                     setSettingsSuccess("");
                     addDraftChange({
                       type: "update_settings",
-                      description: `⚙️ Update GST & Shipping: GST (${gstPercentage}%), Rate (₹${shippingCostPerKm}/km), Range (${deliveryDistanceKms}km)`,
-                      payload: { shippingCostPerKm, deliveryDistanceKms, gstPercentage }
+                      description: `⚙️ Update Settings: GST (${gstPercentage}%), Rate (₹${shippingCostPerKm}/km), Range (${deliveryDistanceKms}km), Christmas Mode (${seasonalConfig.christmasMode ? "ON" : "OFF"}), Santa Offers (${seasonalConfig.peekingSantaEnabled ? activeOfferCount + " live" : "OFF"})`,
+                      payload: { shippingCostPerKm, deliveryDistanceKms, gstPercentage, seasonalConfig, rewardsConfig }
                     });
                     setSettingsSuccess("System settings added to pending draft queue! Click 'Save & Submit All Changes' above to apply globally.");
                     setTimeout(() => setSettingsSuccess(""), 5000);
                   }}
-                  className="px-6 py-2.5 bg-[#0D1B2A] text-white hover:bg-black font-bold uppercase text-xs rounded-xl flex items-center gap-2 tracking-widest cursor-pointer shadow"
+                  className="px-6 py-2.5 bg-[#182A3A] text-white hover:bg-black font-bold uppercase text-xs rounded-xl flex items-center gap-2 tracking-widest cursor-pointer shadow"
                 >
                   Save Settings & Update Ledger
                 </button>
@@ -2232,14 +2556,43 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
             </div>
           )}
 
+          {/* TAB: JANUZEN REWARDS ENGINE */}
+          {activeTab === "rewards" && (
+            <AdminRewardsPanel
+              token={token}
+              products={products}
+              rewardsConfig={rewardsConfig}
+              onChangeRewardsConfig={setRewardsConfig}
+              onSaveRewardsConfig={async (nextConfig) => {
+                const res = await fetch("/api/admin/settings", {
+                  method: "PUT",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({ rewardsConfig: nextConfig }),
+                });
+                if (!res.ok) {
+                  const err = await res.json().catch(() => ({}));
+                  throw new Error(err.error || "Failed to save rewards settings.");
+                }
+                const data = await res.json();
+                invalidateApiCache("/api/settings");
+                if (data?.settings?.rewardsConfig) {
+                  setRewardsConfig(sanitizeRewardsConfig(data.settings.rewardsConfig));
+                }
+              }}
+            />
+          )}
+
           {/* TAB 10: OFFLINE BILL GENERATOR */}
           {activeTab === "offline-bill" && (
             <div className="space-y-6">
               
               {/* Header card */}
               <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm">
-                <span className="text-xs font-mono uppercase tracking-widest text-[#D4820A] font-bold">OFFLINE TRANSACTION TERMINAL</span>
-                <h2 className="font-serif text-xl font-black text-[#0D1B2A] mt-1">Walk-in Customer Offline Bill Generator</h2>
+                <span className="text-xs font-mono uppercase tracking-widest text-[#E5A63B] font-bold">OFFLINE TRANSACTION TERMINAL</span>
+                <h2 className="font-serif text-xl font-black text-[#182A3A] mt-1">Walk-in Customer Offline Bill Generator</h2>
                 <p className="text-xs text-gray-500 mt-1">
                   Generate official monochrome thermal receipts (80mm/58mm standard) for walk-in transactions instantly. Note: these records bypass database storage.
                 </p>
@@ -2297,7 +2650,6 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                           className="w-full px-3 py-1.5 bg-slate-50 border border-gray-200 rounded-lg text-xs font-sans focus:bg-white focus:outline-none cursor-pointer"
                         >
                           <option value="mixed">Mixed (All Divisions)</option>
-                          <option value="medicals">Nuthan Medicals</option>
                           <option value="stationery">JA Stationery</option>
                           <option value="levra">Levra Essentials</option>
                         </select>
@@ -2374,10 +2726,10 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                               <div>
                                 <span className="font-semibold text-gray-900">{prod.name}</span>
                                 <span className="ml-2 text-[10px] text-slate-400 uppercase font-mono bg-slate-100 px-1.5 py-0.5 rounded">
-                                  {prod.shop === "medicals" ? "Meds" : prod.shop === "stationery" ? "Stat" : "Levra"}
+                                  {prod.shop === "stationery" ? "Stat" : "Levra"}
                                 </span>
                               </div>
-                              <span className="font-mono font-bold text-[#0F6E56]">₹{prod.price.toFixed(2)}</span>
+                              <span className="font-mono font-bold text-[#245B7A]">₹{prod.price.toFixed(2)}</span>
                             </button>
                           ))}
                         </div>
@@ -2534,7 +2886,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                           </div>
                           <div className="border-t border-gray-200/60 pt-2 flex justify-between text-sm font-bold text-gray-900 font-serif">
                             <span>TOTAL DUE:</span>
-                            <span className="font-mono text-[#0F6E56]">₹{offlineTotal.toFixed(2)}</span>
+                            <span className="font-mono text-[#245B7A]">₹{offlineTotal.toFixed(2)}</span>
                           </div>
                         </div>
 
@@ -2595,7 +2947,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                               type="button"
                               disabled={offlineGenerating}
                               onClick={() => handleOfflineBillGenerate("print")}
-                              className="py-2.5 px-3 bg-[#0D1B2A] text-white hover:bg-[#1a2e40] font-bold uppercase text-[10px] tracking-widest rounded-xl flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="py-2.5 px-3 bg-[#182A3A] text-white hover:bg-[#1a2e40] font-bold uppercase text-[10px] tracking-widest rounded-xl flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <Activity className="h-4 w-4" />
                               <span>Print</span>
@@ -2617,7 +2969,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                               type="button"
                               disabled={offlineGenerating}
                               onClick={() => handleOfflineBillGenerate("email")}
-                              className="py-2.5 px-3 bg-[#0F6E56] text-white hover:bg-[#0c5946] font-bold uppercase text-[10px] tracking-widest rounded-xl flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="py-2.5 px-3 bg-[#245B7A] text-white hover:bg-[#0c5946] font-bold uppercase text-[10px] tracking-widest rounded-xl flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <Mail className="h-4 w-4" />
                               <span>Email</span>
@@ -2626,7 +2978,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                           
                           {offlineGenerating && (
                             <div className="text-center text-xs text-gray-500 font-mono mt-3 flex items-center justify-center gap-1.5">
-                              <Loader2 className="h-4 w-4 animate-spin text-[#0D1B2A]" /> Processing dispatch request...
+                              <Loader2 className="h-4 w-4 animate-spin text-[#182A3A]" /> Processing dispatch request...
                             </div>
                           )}
                         </div>
@@ -2686,7 +3038,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 <input
                   type="text"
                   required
-                  placeholder="Ibuprofen 400mg, Gel Pens, Copy paper..."
+                  placeholder="Notebook A4, Gel Pens, Floor Cleaner, Scented Candle..."
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   className="w-full bg-slate-50 border border-gray-200 p-2.5 rounded-lg text-sm text-gray-800 focus:outline-none focus:border-slate-850"
@@ -2756,7 +3108,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
 
               {/* Automatic Live Calculations Display */}
               <div className="sm:col-span-2 bg-emerald-50/50 border border-emerald-150 p-3.5 rounded-xl space-y-1 font-sans text-xs">
-                <p className="font-bold text-[#0F6E56] uppercase tracking-wider text-[10px] mb-1">⚡ Dynamic Inventory Matrix (Auto-Calculated)</p>
+                <p className="font-bold text-[#245B7A] uppercase tracking-wider text-[10px] mb-1">⚡ Dynamic Inventory Matrix (Auto-Calculated)</p>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <span className="text-slate-400 block">Total Pieces Available:</span>
@@ -2766,7 +3118,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                   </div>
                   <div>
                     <span className="text-slate-400 block">Unit Retail Price:</span>
-                    <span className="font-mono font-black text-sm text-[#0F6E56]">
+                    <span className="font-mono font-black text-sm text-[#245B7A]">
                       ₹{((Number(formPricePerPiece) || 0) * (Number(formPiecesPerUnit) || 1)).toFixed(2)}
                     </span>
                   </div>
@@ -2777,10 +3129,9 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 <label className="text-gray-400 uppercase font-bold tracking-widest block">Store Division</label>
                 <select
                   value={formShop}
-                  onChange={(e) => setFormShop(e.target.value as "medicals" | "stationery" | "levra")}
+                  onChange={(e) => setFormShop(e.target.value as "stationery" | "levra")}
                   className="w-full bg-slate-50 border border-gray-200 p-2.5 rounded-lg text-sm font-bold text-gray-700 focus:outline-none focus:border-slate-850 cursor-pointer"
                 >
-                  <option value="medicals">Nuthan Medicals</option>
                   <option value="stationery">JA Stationery</option>
                   <option value="levra">Levra Essentials</option>
                 </select>
@@ -2791,7 +3142,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 <input
                   type="text"
                   required
-                  placeholder="First Aid, Prescriptions, Writing Instruments"
+                  placeholder="Desk Essentials, Home Care, Lifestyle Decor"
                   value={formCategory}
                   onChange={(e) => setFormCategory(e.target.value)}
                   className="w-full bg-slate-50 border border-gray-200 p-2.5 rounded-lg text-sm text-gray-800 focus:outline-none focus:border-slate-850"
@@ -2830,7 +3181,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                         className={`flex items-center justify-center gap-2 border border-dashed rounded-lg p-2.5 text-xs font-bold transition-all cursor-pointer ${
                           isUploading
                             ? "bg-slate-100 text-gray-400 border-gray-200"
-                            : "bg-white text-gray-700 border-[#0D1B2A]/30 hover:border-[#0D1B2A] hover:bg-slate-50"
+                            : "bg-white text-gray-700 border-[#182A3A]/30 hover:border-[#182A3A] hover:bg-slate-50"
                         }`}
                       >
                         {isUploading ? (
@@ -2888,13 +3239,193 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 />
               </div>
 
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-gray-400 uppercase font-bold tracking-widest block">Seasonal Holiday Badge (Optional)</label>
+                <select
+                  value={formSeasonalBadge}
+                  onChange={(e) => setFormSeasonalBadge(e.target.value as SeasonalBadgeType)}
+                  className="w-full bg-slate-50 border border-gray-200 p-2.5 rounded-lg text-sm font-sans text-gray-800 focus:outline-none focus:border-slate-850 cursor-pointer"
+                >
+                  {SEASONAL_BADGE_OPTIONS.map((opt) => (
+                    <option key={opt.value || "none"} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* JANUZEN Rewards Settings (Product-level overrides & live calculation preview) */}
+              <div className="sm:col-span-2 rounded-xl border border-[#245B7A]/25 bg-[#F4F8FB] p-4 space-y-3 font-sans">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#245B7A]">
+                      JANUZEN REWARDS SETTINGS
+                    </span>
+                    <p className="text-[11px] text-slate-600">
+                      Configure MRP, eligibility, and optional product-level reward overrides. Excluded categories always take priority.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600">Product MRP (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder={`Default: ${((Number(formPricePerPiece) || 0) * (Number(formPiecesPerUnit) || 1)).toFixed(2)}`}
+                      value={formMrp}
+                      onChange={(e) => setFormMrp(e.target.value)}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800 focus:border-[#245B7A] focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600">Loyalty Eligibility</label>
+                    <select
+                      value={formRewardEnabled}
+                      onChange={(e) => setFormRewardEnabled(e.target.value as "inherit" | "enabled" | "disabled")}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800 focus:border-[#245B7A] focus:outline-none"
+                    >
+                      <option value="inherit">Inherit Category / Global</option>
+                      <option value="enabled">Enable Loyalty Points</option>
+                      <option value="disabled">Disable for This Product</option>
+                    </select>
+                  </div>
+                  <div className="flex items-end pb-1">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-red-700">
+                      <input
+                        type="checkbox"
+                        checked={formRewardExcluded}
+                        onChange={(e) => setFormRewardExcluded(e.target.checked)}
+                        className="h-4 w-4 rounded border-red-300 text-red-600 cursor-pointer"
+                      />
+                      Mandatory Exclusion
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600">Calculation Basis</label>
+                    <select
+                      value={formRewardBasis}
+                      onChange={(e) => setFormRewardBasis(e.target.value as RewardCalculationBasis | "")}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800"
+                    >
+                      <option value="">Inherit</option>
+                      <option value="mrp">MRP-Based</option>
+                      <option value="selling_price">Selling Price</option>
+                      <option value="actual_paid">Actual Paid</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600">Rate Type</label>
+                    <select
+                      value={formRewardRateType}
+                      onChange={(e) => setFormRewardRateType(e.target.value as RewardRateType | "")}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800"
+                    >
+                      <option value="">Inherit</option>
+                      <option value="per_100">Pts / ₹100</option>
+                      <option value="per_1">Pts / ₹1</option>
+                      <option value="percentage">Percentage (%)</option>
+                      <option value="fixed">Fixed Points</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600">
+                      {formRewardRateType === "fixed" ? "Fixed Pts" : "Reward Rate"}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step={formRewardRateType === "fixed" ? "1" : "0.01"}
+                      placeholder="Inherit"
+                      value={formRewardRateType === "fixed" ? formRewardFixedPoints : formRewardRateValue}
+                      onChange={(e) =>
+                        formRewardRateType === "fixed"
+                          ? setFormRewardFixedPoints(e.target.value)
+                          : setFormRewardRateValue(e.target.value)
+                      }
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold uppercase text-slate-600">Max Pts / Product</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Inherit"
+                      value={formRewardMaxPoints}
+                      onChange={(e) => setFormRewardMaxPoints(e.target.value)}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800"
+                    />
+                  </div>
+                </div>
+
+                {/* Instant Calculation Preview */}
+                {(() => {
+                  const previewSell =
+                    ((Number(formPricePerPiece) || Number(formPrice) || 0) * (Number(formPiecesPerUnit) || 1));
+                  const previewMrp =
+                    formMrp.trim() !== "" ? Math.max(previewSell, Number(formMrp) || 0) : previewSell;
+                  const previewRS = sanitizeProductRewardSettings({
+                    ...(formRewardEnabled === "enabled" ? { enabled: true } : formRewardEnabled === "disabled" ? { enabled: false } : {}),
+                    explicitlyExcluded: formRewardExcluded,
+                    basis: formRewardBasis,
+                    rateType: formRewardRateType,
+                    ...(formRewardRateValue.trim() !== "" ? { rateValue: Number(formRewardRateValue) } : {}),
+                    ...(formRewardFixedPoints.trim() !== "" ? { fixedPoints: Number(formRewardFixedPoints) } : {}),
+                    ...(formRewardMaxPoints.trim() !== "" ? { maxPointsPerProduct: Number(formRewardMaxPoints) } : {}),
+                  });
+                  const previewResult = calculateOrderRewards({
+                    items: [
+                      {
+                        product: {
+                          id: editingProduct?.id || "preview",
+                          name: formName || "Product",
+                          category: formCategory || "General",
+                          shop: formShop,
+                          price: previewSell,
+                          mrp: previewMrp,
+                          rewardSettings: previewRS,
+                        },
+                        quantity: 1,
+                      },
+                    ],
+                    config: rewardsConfig,
+                  });
+                  const line = previewResult.lines[0];
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#245B7A]/20 bg-white px-3 py-2 text-[11px]">
+                      <div className="text-slate-600">
+                        <span className="font-bold text-[#182A3A]">Live Preview:</span>{" "}
+                        {line.excluded ? (
+                          <span className="font-semibold text-red-600">{line.exclusionReason}</span>
+                        ) : (
+                          <span>
+                            {BASIS_LABELS[line.basisUsed]} (₹{line.eligibleAmount.toFixed(2)}) ·{" "}
+                            <span className="text-[#245B7A] font-semibold">{RULE_SOURCE_LABELS[line.ruleSource]}</span>
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-xs font-extrabold text-[#182A3A]">
+                        {line.earnedPoints} pts / unit
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="flex items-center gap-2 select-none py-2 sm:col-span-2">
                 <input
                   type="checkbox"
                   id="formFeatured"
                   checked={formFeatured}
                   onChange={(e) => setFormFeatured(e.target.checked)}
-                  className="rounded border-gray-300 text-[#0D1B2A] focus:ring-[#0D1B2A] cursor-pointer"
+                  className="rounded border-gray-300 text-[#182A3A] focus:ring-[#182A3A] cursor-pointer"
                 />
                 <label htmlFor="formFeatured" className="text-xs text-gray-650 cursor-pointer font-bold font-sans">
                   Promote to homepage (Featured Discoveries slot)?
@@ -2911,7 +3442,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-[#0D1B2A] hover:bg-slate-800 text-white rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer shadow"
+                  className="px-5 py-2.5 bg-[#182A3A] hover:bg-slate-800 text-white rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer shadow"
                 >
                   Update Records Database
                 </button>
@@ -2948,7 +3479,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                 type="button"
                 onClick={confirmDialog.onConfirm}
                 className={`px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer transition-colors shadow-sm ${
-                  confirmDialog.isDestructive ? 'bg-red-600 hover:bg-red-700' : 'bg-[#0D1B2A] hover:bg-slate-800'
+                  confirmDialog.isDestructive ? 'bg-red-600 hover:bg-red-700' : 'bg-[#182A3A] hover:bg-slate-800'
                 }`}
               >
                 Confirm

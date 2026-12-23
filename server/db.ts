@@ -154,7 +154,7 @@ const INITIAL_PRODUCTS: Product[] = [
     isActive: true
   },
   {
-    id: "z1",
+    id: "l1",
     name: "Levra Premium Microfiber Cleaning Cloths (6-Pack)",
     description: "Ultra-soft, highly absorbent microfiber cloths perfect for household dust-busting, surface polishing, and screen cleaning without scratching.",
     price: 349.00,
@@ -167,7 +167,7 @@ const INITIAL_PRODUCTS: Product[] = [
     isActive: true
   },
   {
-    id: "z2",
+    id: "l2",
     name: "Levra Eco-Friendly Bamboo Kitchen Cutting Board Set",
     description: "3-piece organic bamboo cutting boards with juice grooves. Highly durable, knife-friendly surfaces for hygienic food prep.",
     price: 899.00,
@@ -180,7 +180,7 @@ const INITIAL_PRODUCTS: Product[] = [
     isActive: true
   },
   {
-    id: "z3",
+    id: "l3",
     name: "Levra Natural Lavender Air Purifying Gel",
     description: "Long-lasting solid gel odor eliminator infused with organic lavender essential oils. Keeps living rooms, kitchens, and closets smelling fresh.",
     price: 180.00,
@@ -193,7 +193,7 @@ const INITIAL_PRODUCTS: Product[] = [
     isActive: true
   },
   {
-    id: "z4",
+    id: "l4",
     name: "Levra Ergonomic Memory Foam Seat Cushion",
     description: "Premium memory foam seat support contoured to relieve hip and back fatigue. Ideal for office chairs, home workspace, and car seats.",
     price: 1499.00,
@@ -206,7 +206,7 @@ const INITIAL_PRODUCTS: Product[] = [
     isActive: true
   },
   {
-    id: "z5",
+    id: "l5",
     name: "Levra Organic Aloe Vera Hydrating Hand Wash",
     description: "Gentle daily hand cleanser enriched with real aloe vera extracts and chamomile. Keeps hands clean, hydrated, and soft.",
     price: 120.00,
@@ -216,6 +216,19 @@ const INITIAL_PRODUCTS: Product[] = [
     image: "https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?w=600&auto=format&fit=crop",
     tags: ["Aloe Vera", "Gentle Cleanse", "Moisturizing Wash"],
     featured: false,
+    isActive: true
+  },
+  {
+    id: "l6",
+    name: "Levra Stainless Steel Chef Knife Set",
+    description: "High-carbon stainless steel knife set with ergonomic grip handles and protective covers for precision cutting and slicing.",
+    price: 1799.00,
+    category: "Kitchen Essentials",
+    shop: "levra",
+    stock: 35,
+    image: "https://images.unsplash.com/photo-1593618998160-e34014e67546?w=600&auto=format&fit=crop",
+    tags: ["Chef Knife", "Stainless Steel", "Kitchen Essentials"],
+    featured: true,
     isActive: true
   }
 ];
@@ -260,8 +273,9 @@ const ProductSchema = new Schema({
   name: { type: String, required: true, maxlength: 200 },
   description: { type: String, required: true, maxlength: 2000 },
   price: { type: Number, required: true, min: 0 },
+  mrp: { type: Number, min: 0 },
   category: { type: String, required: true, maxlength: 100, index: true },
-  shop: { type: String, enum: ["stationery", "levra", "zenora"], required: true, index: true },
+  shop: { type: String, enum: ["stationery", "levra"], required: true, index: true },
   stock: { type: Number, required: true, min: 0 },
   stockQuantity: { type: Number, min: 0 },
   lowStockThreshold: { type: Number, default: 5, min: 0 },
@@ -287,6 +301,8 @@ const ProductSchema = new Schema({
   tags: [String],
   featured: { type: Boolean, default: false, index: true },
   isActive: { type: Boolean, default: true, index: true },
+  seasonalBadge: { type: String, default: "" },
+  rewardSettings: { type: Schema.Types.Mixed },
 });
 
 const OrderSchema = new Schema({
@@ -308,14 +324,15 @@ const OrderSchema = new Schema({
   statusHistory: { type: Schema.Types.Mixed, default: [] },
   paymentMethod: { type: String, default: "Cash on Delivery", maxlength: 100 },
   createdAt: { type: String, required: true, index: true },
-  invoiceEmailSent: { type: Boolean, default: false }
+  invoiceEmailSent: { type: Boolean, default: false },
+  rewardsSummary: { type: Schema.Types.Mixed }
 });
 
 const WishlistSchema = new Schema({
   id: { type: String, required: true, unique: true },
   userId: { type: String, required: true, index: true },
   productId: { type: String, required: true, index: true },
-  productType: { type: String, enum: ["stationery", "levra", "zenora"], required: true },
+  productType: { type: String, enum: ["stationery", "levra"], required: true },
   addedAt: { type: String, required: true }
 });
 
@@ -497,7 +514,7 @@ export function validateModelData(modelName: string, data: any) {
     if (!data.category) errors.category = "Category is required";
     else if (data.category.length > 100) errors.category = "Category exceeds 100 characters";
 
-    if (!data.shop || !["stationery", "levra", "zenora"].includes(data.shop)) errors.shop = "Shop must be stationery, levra, or zenora";
+    if (!data.shop || !["stationery", "levra"].includes(data.shop)) errors.shop = "Shop must be stationery or levra";
     if (data.stock === undefined || data.stock < 0) errors.stock = "Stock must be a non-negative number";
 
     if (!data.image) errors.image = "Product image is required";
@@ -583,7 +600,7 @@ export function loadLocalDB(): DBStructure {
           { id: "c2", code: "FIRST50", discountType: "fixed", discountValue: 50, minBasketValue: 200, isActive: true },
           { id: "c3", code: "RUPEE100", discountType: "fixed", discountValue: 100, minBasketValue: 1000, isActive: true }
         ],
-        marquee: "🇮🇳 Authorized Corporate Logistics & Pharmacy Dispatches. High-opacity copypaper and certified standard healthcare kits available. Enjoy Free Secure Freight Delivery on all basket orders above ₹1000!",
+        marquee: "🇮🇳 Authorized Corporate Logistics. High-opacity copypaper, luxury stationery, and verified home living essentials. Enjoy Free Secure Freight Delivery on all basket orders above ₹1000!",
         reviews: [],
         notifications: [],
         wishlist: [],
@@ -626,6 +643,28 @@ export function loadLocalDB(): DBStructure {
       if (!parsed.pushSubscriptions) { parsed.pushSubscriptions = []; dirty = true; }
       if (!parsed.advertisements) { parsed.advertisements = []; dirty = true; }
       if (!parsed.paymentRecords) { parsed.paymentRecords = []; dirty = true; }
+
+      // CRITICAL: Purge any legacy medicines, medical items, and zenora products
+      const initialCount = (parsed.products || []).length;
+      parsed.products = (parsed.products || []).filter((p: any) => {
+        if (!p || !p.shop) return false;
+        if (p.shop !== "stationery" && p.shop !== "levra") return false;
+        if (p.category && ["Prescriptions", "Over-the-Counter", "Medical Devices", "First Aid", "Wellness & Vitamins"].includes(p.category)) return false;
+        return true;
+      });
+
+      if (parsed.products.length !== initialCount) {
+        dirty = true;
+      }
+
+      // If no valid products exist or only stationery exists, ensure seed products are present
+      const hasLevra = parsed.products.some((p: any) => p.shop === "levra");
+      if (!hasLevra) {
+        const levraSeeds = INITIAL_PRODUCTS.filter(p => p.shop === "levra");
+        parsed.products.push(...levraSeeds);
+        dirty = true;
+      }
+
       let productsDirty = false;
       parsed.products = (parsed.products || []).map((p: any) => {
         let updated = false;
@@ -662,8 +701,8 @@ export function loadLocalDB(): DBStructure {
         ];
         dirty = true;
       }
-      if (parsed.marquee === undefined) {
-        parsed.marquee = "🇮🇳 Authorized Corporate Logistics & Pharmacy Dispatches. High-opacity copypaper and certified standard healthcare kits available. Enjoy Free Secure Freight Delivery on all basket orders above ₹1000!";
+      if (parsed.marquee === undefined || parsed.marquee.includes("Pharmacy") || parsed.marquee.includes("healthcare")) {
+        parsed.marquee = "🇮🇳 Authorized Corporate Logistics. High-opacity copypaper, luxury stationery, and verified home living essentials. Enjoy Free Secure Freight Delivery on all basket orders above ₹1000!";
         dirty = true;
       }
       if (parsed.marqueeSpeed === undefined) {
@@ -698,27 +737,18 @@ export async function connectAndSeedDB() {
       await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 3000 });
       isMongo = true;
 
+      // Clean out any legacy non-stationery / non-levra products from MongoDB
+      await MongoProduct.deleteMany({ shop: { $nin: ["stationery", "levra"] } });
+
       // Seed core credentials & starter products if they do not exist
       const userCount = await MongoUser.countDocuments();
       if (userCount === 0) {
         await MongoUser.create([INITIAL_ADMIN_USER]);
+      }
+      const prodCount = await MongoProduct.countDocuments();
+      if (prodCount === 0) {
         await MongoProduct.create(INITIAL_PRODUCTS);
       }
-
-      // Do not automatically delete previous test/live records on startup
-      /*
-      await MongoMessage.deleteMany({});
-      await MongoReview.deleteMany({});
-      await MongoNotification.deleteMany({});
-      await MongoOrder.deleteMany({});
-      await MongoWishlist.deleteMany({});
-      await MongoSession.deleteMany({});
-      await MongoCouponUsage.deleteMany({});
-      await MongoAuditLog.deleteMany({});
-      await MongoPushSubscription.deleteMany({});
-      await MongoAdvertisement.deleteMany({});
-      await MongoPaymentRecord.deleteMany({});
-      */
     } catch (e: any) {
       isMongo = false;
       loadLocalDB();
@@ -978,7 +1008,7 @@ export const dbClient = {
         discountPrice: p.discountPrice !== undefined ? Number(p.discountPrice) : 0,
         category: p.category ? String(p.category).trim() : "General",
         subcategory: p.subcategory ? String(p.subcategory).trim() : "",
-        shop: (p.shop as any) || "medicals",
+        shop: (p.shop as any) || "stationery",
         stock,
         stockQuantity: stock,
         lowStockThreshold,
@@ -991,7 +1021,8 @@ export const dbClient = {
         image: p.image ? String(p.image).trim() : "https://images.unsplash.com/photo-1517842645767-c639042777db?w=600&auto=format&fit=crop",
         tags: Array.isArray(p.tags) ? p.tags : (p.tags ? String(p.tags).split(",").map(t => t.trim()) : []),
         featured: !!p.featured,
-        isActive: p.isActive !== undefined ? !!p.isActive : true
+        isActive: p.isActive !== undefined ? !!p.isActive : true,
+        seasonalBadge: typeof p.seasonalBadge === "string" ? p.seasonalBadge : ""
       };
     };
 
@@ -1583,7 +1614,7 @@ export const dbClient = {
     }
   },
 
-  toggleWishlistItem: async (userId: string, productId: string, productType: 'medicals' | 'stationery'): Promise<{ added: boolean; item?: WishlistItem }> => {
+  toggleWishlistItem: async (userId: string, productId: string, productType: 'stationery' | 'levra'): Promise<{ added: boolean; item?: WishlistItem }> => {
     if (isMongo) {
       const existing = await MongoWishlist.findOne({ userId, productId });
       if (existing) {

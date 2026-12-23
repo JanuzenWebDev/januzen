@@ -1,123 +1,44 @@
 import React from "react";
-import { gsap } from "gsap";
-import { Search, Filter, RotateCcw, AlertCircle, ShoppingBag, Grid, ChevronLeft, ChevronRight, Heart, Share2, Check } from "lucide-react";
+import { cachedFetchJson } from "../lib/apiCache";
+import {
+  Search,
+  SlidersHorizontal,
+  RotateCcw,
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Truck,
+  ArrowUpRight,
+  X,
+} from "lucide-react";
 import { Product } from "../types";
 import { ProductCardSkeleton } from "./SkeletonLoader";
-import ImageWithLoader from "./ImageWithLoader";
+import ProductCard from "./ProductCard";
 
 interface ShopViewProps {
-  division: "medicals" | "stationery" | "zenora" | "levra";
+  division: "stationery" | "levra";
   initialSearch?: string;
   onNavigate: (view: string, params?: Record<string, any>) => void;
   onAddToBag: (product: Product) => void;
   wishlistProductIds?: string[];
-  onToggleWishlist?: (productId: string, productType: 'medicals' | 'stationery' | 'zenora' | 'levra') => void;
+  onToggleWishlist?: (productId: string, productType: "stationery" | "levra") => void;
 }
 
-export default function ShopView({ 
-  division, 
+export default function ShopView({
+  division,
   initialSearch,
-  onNavigate, 
-  onAddToBag, 
-  wishlistProductIds = [], 
-  onToggleWishlist 
+  onNavigate,
+  onAddToBag,
+  wishlistProductIds = [],
+  onToggleWishlist,
 }: ShopViewProps) {
-  // Styles based on Division
-  const themeTeal = "teal";
-  const isMed = division === "medicals";
   const isStat = division === "stationery";
-  const isZen = division === "zenora" || division === "levra";
-  
-  const accentColor = isMed 
-    ? "text-teal-600" 
-    : isStat 
-      ? "text-amber-600" 
-      : "text-indigo-600";
-      
-  const btnColor = isMed 
-    ? "bg-[#0F9B8E] hover:bg-[#0c7f74]" 
-    : isStat 
-      ? "bg-[#D4820A] hover:bg-[#b56e07]" 
-      : "bg-[#6366F1] hover:bg-[#4F46E5]";
-      
-  const borderFocus = isMed 
-    ? "focus:border-teal-500" 
-    : isStat 
-      ? "focus:border-amber-500" 
-      : "focus:border-indigo-500";
-      
-  const badgeStyle = isMed 
-    ? "bg-slate-900/95 text-teal-300 border-teal-800/60" 
-    : isStat 
-      ? "bg-slate-900/95 text-amber-300 border-amber-800/60" 
-      : "bg-slate-900/95 text-indigo-300 border-indigo-800/60";
-      
-  const primaryLightBg = isMed 
-    ? "bg-teal-50/50" 
-    : isStat 
-      ? "bg-amber-50/50" 
-      : "bg-indigo-50/50";
-
-  const textHoverColor = isMed 
-    ? "hover:text-teal-600" 
-    : isStat 
-      ? "hover:text-amber-600" 
-      : "hover:text-indigo-600";
-
-  // Premium GSAP product card hover handlers
-  const handleProductCardEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const img = card.querySelector(".gsap-product-img img");
-    const badge = card.querySelector(".gsap-product-badge");
-    const btn = card.querySelector(".gsap-product-btn");
-    
-    gsap.to(card, { 
-      y: -8, 
-      borderColor: isMed 
-        ? "rgba(15, 155, 142, 0.4)" 
-        : isStat 
-          ? "rgba(212, 130, 10, 0.4)" 
-          : "rgba(99, 102, 241, 0.4)",
-      boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.08), 0 10px 10px -5px rgba(0, 0, 0, 0.04)", 
-      duration: 0.35, 
-      ease: "power2.out" 
-    });
-    if (img) gsap.to(img, { scale: 1.06, duration: 0.4, ease: "power2.out" });
-    if (badge) gsap.to(badge, { scale: 1.05, duration: 0.3, ease: "back.out(1.5)" });
-    if (btn) gsap.to(btn, { scale: 1.03, duration: 0.25, ease: "power2.out" });
-  };
-
-  const handleProductCardLeave = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const img = card.querySelector(".gsap-product-img img");
-    const badge = card.querySelector(".gsap-product-badge");
-    const btn = card.querySelector(".gsap-product-btn");
-    
-    gsap.to(card, { 
-      y: 0, 
-      borderColor: "rgba(229, 231, 235, 0.6)",
-      boxShadow: "0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05)", 
-      duration: 0.35, 
-      ease: "power2.out" 
-    });
-    if (img) gsap.to(img, { scale: 1, duration: 0.4, ease: "power2.out" });
-    if (badge) gsap.to(badge, { scale: 1, duration: 0.3, ease: "power2.out" });
-    if (btn) gsap.to(btn, { scale: 1, duration: 0.25, ease: "power2.out" });
-  };
-
-  const handleActionBtnEnter = (e: React.MouseEvent<HTMLButtonElement>) => {
-    gsap.to(e.currentTarget, { scale: 1.15, rotation: 5, duration: 0.25, ease: "back.out(1.8)" });
-  };
-
-  const handleActionBtnLeave = (e: React.MouseEvent<HTMLButtonElement>) => {
-    gsap.to(e.currentTarget, { scale: 1, rotation: 0, duration: 0.25, ease: "power2.out" });
-  };
 
   // Filter States
   const [products, setProducts] = React.useState<Product[]>([]);
   const [total, setTotal] = React.useState(0);
   const [categories, setCategories] = React.useState<string[]>([]);
-  
+
   const [search, setSearch] = React.useState("");
   const [selectedCategory, setSelectedCategory] = React.useState("");
   const [priceMin, setPriceMin] = React.useState<string>("");
@@ -126,19 +47,20 @@ export default function ShopView({
   const [page, setPage] = React.useState(1);
   const [pages, setPages] = React.useState(1);
   const [loading, setLoading] = React.useState(true);
-  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false);
 
-  // Load categories and products dynamically of active division
+  // Load categories and reset filters when active division changes
   React.useEffect(() => {
     async function loadMeta() {
       try {
-        const res = await fetch(`/api/meta/categories?shop=${division}`);
-        if (res.ok) {
-          const data = await res.json();
-          setCategories(data.categories);
+        const data = await cachedFetchJson<{ categories?: string[] }>(`/api/meta/categories?shop=${division}`, {
+          ttlMs: 120_000,
+        });
+        if (data) {
+          setCategories(data.categories || []);
         }
       } catch (err) {
-        console.error("Failed to load categories schema metadata info:", err);
+        console.error("Failed to load categories:", err);
       }
     }
     loadMeta();
@@ -169,17 +91,19 @@ export default function ShopView({
       if (priceMax) params.append("priceMax", priceMax);
       if (sort) params.append("sort", sort);
       params.append("page", String(page));
-      params.append("limit", "8"); // Paginate size 8 inside grid
+      params.append("limit", "12");
 
-      const res = await fetch(`/api/products?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
+      const data = await cachedFetchJson<{ products?: Product[]; total?: number; pages?: number }>(
+        `/api/products?${params.toString()}`,
+        { ttlMs: 30_000 }
+      );
+      if (data) {
         setProducts(data.products || []);
         setTotal(data.total || 0);
         setPages(data.pages || 1);
       }
     } catch (err) {
-      console.error("Failed to load division shop products index ledger:", err);
+      console.error("Failed to load products:", err);
     } finally {
       setLoading(false);
     }
@@ -188,16 +112,6 @@ export default function ShopView({
   React.useEffect(() => {
     fetchProducts();
   }, [fetchProducts]);
-
-  React.useEffect(() => {
-    if (!loading && products.length > 0) {
-      gsap.fromTo(
-        ".gsap-shop-card",
-        { opacity: 0, y: 20 },
-        { opacity: 1, y: 0, duration: 0.5, stagger: 0.05, ease: "power2.out" }
-      );
-    }
-  }, [products, loading]);
 
   const handleResetFilters = () => {
     setSearch("");
@@ -208,348 +122,426 @@ export default function ShopView({
     setPage(1);
   };
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      {/* Division Heading Header */}
-      <div className={`p-8 rounded-2xl mb-10 text-white flex flex-col md:flex-row justify-between items-start md:items-center gap-6 ${
-        isMed 
-          ? "bg-gradient-to-r from-[#0F9B8E] to-[#12B3A4]" 
-          : isStat
-            ? "bg-gradient-to-r from-[#D4820A] to-[#F19C1D]"
-            : "bg-gradient-to-r from-[#6366F1] to-[#4F46E5]"
-      }`}>
-        <div className="space-y-1">
-          <span className="text-xs uppercase tracking-[#0.25em] font-bold font-mono text-white/80">JANUZEN division portal</span>
-          <h1 className="font-serif text-3xl sm:text-4xl font-black">
-            {isMed 
-              ? "Nuthan Medicals Shop" 
-              : isStat 
-                ? "JA Stationery Shop" 
-                : "Levra Essentials Shop"}
-          </h1>
-          <p className="text-sm font-light text-white/95">
-            {isMed 
-              ? "Dispensing certified ethical drugs, diagnostic tools and sterile health aid accessories." 
-              : isStat
-                ? "Source professional writing equipment, notebooks, binders and creative paint materials."
-                : "Everyday and household essentials curated for long-term comfort, cleanliness, and convenience."}
-          </p>
-        </div>
-        <div className="bg-white/15 px-4 py-2 rounded-xl border border-white/10 text-xs font-mono shrink-0">
-          📍 SECURED DELIVERY NETWORK
+  const hasActiveFilters = Boolean(search || selectedCategory || priceMin || priceMax || sort);
+
+  const FilterPanel = (
+    <div className="space-y-6 rounded-xl border border-line bg-surface p-5">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-line pb-4">
+        <span className="flex items-center gap-2 font-display text-sm font-semibold text-ink">
+          <SlidersHorizontal className="h-4 w-4 text-primary" />
+          Refine Selection
+        </span>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="flex cursor-pointer items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-primary"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
+        )}
+      </div>
+
+      {/* Keyword search */}
+      <div className="space-y-2">
+        <label className="block text-xs font-semibold uppercase tracking-wider text-muted">
+          Keyword Search
+        </label>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+          <input
+            type="text"
+            placeholder={
+              isStat ? "Notebooks, pens, binders..." : "Cleaners, organizers, towels..."
+            }
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="w-full rounded-lg border border-line bg-canvas py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
+          />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-        {/* SIDEBAR FOR FILTERS */}
-        <aside className="lg:col-span-1 space-y-6">
-          <div className="bg-white border border-gray-200/80 rounded-xl p-5 space-y-6 shadow-sm">
-            
-            {/* Title / Clear option */}
-            <div className="flex justify-between items-center pb-4 border-b border-gray-100">
-              <span className="font-bold text-sm text-gray-900 flex items-center gap-2">
-                <Filter className="h-4 w-4" />
-                Refine Selection
-              </span>
+      {/* Categories */}
+      <div className="space-y-2.5">
+        <label className="block text-xs font-semibold uppercase tracking-wider text-muted">
+          Categories
+        </label>
+        <div className="flex max-h-60 flex-col gap-1 overflow-y-auto pr-1">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCategory("");
+              setPage(1);
+            }}
+            className={`cursor-pointer rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+              selectedCategory === ""
+                ? "bg-primary-soft font-semibold text-primary"
+                : "text-ink/80 hover:bg-surface-muted"
+            }`}
+          >
+            All Categories
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => {
+                setSelectedCategory(cat);
+                setPage(1);
+              }}
+              className={`cursor-pointer truncate rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                selectedCategory === cat
+                  ? "bg-primary-soft font-semibold text-primary"
+                  : "text-ink/80 hover:bg-surface-muted"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Price Range */}
+      <div className="space-y-3 border-t border-line pt-5">
+        <label className="block text-xs font-semibold uppercase tracking-wider text-muted">
+          Price Range (₹)
+        </label>
+        <div className="grid grid-cols-2 gap-2.5">
+          <input
+            type="number"
+            min="0"
+            placeholder="Min ₹"
+            value={priceMin}
+            onChange={(e) => {
+              setPriceMin(e.target.value);
+              setPage(1);
+            }}
+            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink tabular-nums placeholder:text-muted/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
+          />
+          <input
+            type="number"
+            min="0"
+            placeholder="Max ₹"
+            value={priceMax}
+            onChange={(e) => {
+              setPriceMax(e.target.value);
+              setPage(1);
+            }}
+            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink tabular-nums placeholder:text-muted/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
+          />
+        </div>
+        {(priceMin || priceMax) && (
+          <div className="text-right text-xs font-medium text-muted tabular-nums">
+            Showing ₹{priceMin || "0"} – ₹{priceMax || "∞"}
+          </div>
+        )}
+      </div>
+
+      {/* Bulk Enquiries */}
+      <div className="space-y-2 border-t border-line pt-5">
+        <span className="block text-xs font-semibold uppercase tracking-wider text-accent">
+          Bulk & Corporate Orders
+        </span>
+        <p className="text-xs leading-relaxed text-muted">
+          Need wholesale quantities or custom GST invoicing? Email{" "}
+          <a
+            href="mailto:sales@januzen.in"
+            className="font-semibold text-primary hover:underline"
+          >
+            sales@januzen.in
+          </a>{" "}
+          for a quote.
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      {/* Breadcrumb */}
+      <nav aria-label="Breadcrumb" className="mb-5 flex items-center gap-2 text-xs text-muted">
+        <button
+          type="button"
+          onClick={() => onNavigate("home")}
+          className="cursor-pointer hover:text-primary"
+        >
+          Home
+        </button>
+        <span>/</span>
+        <span className="font-medium text-ink">
+          {isStat ? "JA Stationery" : "Levra Essentials"}
+        </span>
+      </nav>
+
+      {/* Clean Light-First Division Header */}
+      <section className="mb-8 flex flex-col justify-between gap-6 rounded-2xl border border-line bg-surface p-6 sm:p-8 md:flex-row md:items-center">
+        <div className="max-w-2xl space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
+            <span>{isStat ? "Office & Writing Division" : "Household & Daily Living Division"}</span>
+          </div>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+            {isStat ? "JA Stationery" : "Levra Essentials"}
+          </h1>
+          <p className="text-sm leading-relaxed text-muted sm:text-[15px]">
+            {isStat
+              ? "Dependable writing instruments, notebooks, binders, filing systems, and desk supplies curated for offices, schools, and creative studios."
+              : "Thoughtful everyday home and living essentials selected for lasting quality, cleanliness, and effortless daily routines."}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 rounded-lg border border-line bg-canvas px-3.5 py-2 text-xs font-medium text-ink">
+            <Truck className="h-4 w-4 text-success" />
+            <span>Free delivery on orders ₹1,000+</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate(isStat ? "levra" : "stationery")}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-primary transition-colors hover:bg-primary-soft"
+          >
+            <span>Switch to {isStat ? "Levra Essentials" : "JA Stationery"}</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-4">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:col-span-1 lg:block">{FilterPanel}</aside>
+
+        {/* Mobile Filter Drawer */}
+        {mobileFiltersOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-black/40 backdrop-blur-[2px]"
+              onClick={() => setMobileFiltersOpen(false)}
+            />
+            <div className="relative z-10 flex h-full w-full max-w-xs flex-col overflow-y-auto bg-canvas p-4 shadow-xl">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="font-display text-base font-bold text-ink">Filters</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen(false)}
+                  aria-label="Close filters"
+                  className="rounded-lg border border-line bg-surface p-1.5 text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {FilterPanel}
               <button
-                onClick={handleResetFilters}
-                className="text-gray-400 hover:text-gray-900 transition-colors flex items-center gap-1 text-xs cursor-pointer font-medium"
+                type="button"
+                onClick={() => setMobileFiltersOpen(false)}
+                className="mt-4 w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-primary-fg"
               >
-                <RotateCcw className="h-3 w-3" />
-                Reset
+                Show {total} Results
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Product Grid */}
+        <main className="space-y-6 lg:col-span-3">
+          {/* Toolbar */}
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-muted">
+                Showing <span className="font-semibold text-ink tabular-nums">{total}</span>{" "}
+                {total === 1 ? "product" : "products"}
+                {selectedCategory ? (
+                  <>
+                    {" "}
+                    in <span className="font-medium text-ink">{selectedCategory}</span>
+                  </>
+                ) : null}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink lg:hidden"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Filters
               </button>
             </div>
 
-            {/* Keyword search bar */}
-            <div className="space-y-2">
-              <label className="text-xs font-extrabold uppercase tracking-widest text-[#0D1B2A] block">Keyword Search</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Amoxicillin, journals, pens..."
-                  value={search}
-                  onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                  className={`w-full bg-slate-50 border border-gray-200 focus:outline-none focus:ring-1 ${borderFocus} rounded-lg pl-8 pr-3 py-2 text-sm text-gray-800`}
-                />
-                <Search className="h-4 w-4 text-gray-400 absolute left-2.5 top-3" />
-              </div>
-            </div>
-
-            {/* Division categories list */}
-            <div className="space-y-2.5">
-              <label className="text-xs font-extrabold uppercase tracking-widest text-[#0D1B2A] block">Categories</label>
-              <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
-                <button
-                  onClick={() => { setSelectedCategory(""); setPage(1); }}
-                  className={`text-left text-xs py-1.5 px-3 rounded-lg transition-colors font-medium ${
-                    selectedCategory === "" 
-                      ? `${badgeStyle} font-bold` 
-                      : "text-gray-600 hover:bg-slate-50"
-                  }`}
-                >
-                  All Categories
-                </button>
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    onClick={() => { setSelectedCategory(cat); setPage(1); }}
-                    className={`text-left text-xs py-1.5 px-3 rounded-lg transition-colors font-medium truncate ${
-                      selectedCategory === cat 
-                        ? `${badgeStyle} font-bold` 
-                        : "text-gray-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Budget Maximizer */}
-            <div className="space-y-3 pt-2 border-t border-gray-100">
-              <label className="text-xs font-extrabold uppercase tracking-widest text-[#0D1B2A] block">Budget Maximizer</label>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <span className="text-[10px] text-gray-400 font-mono font-bold block">From (₹)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="Min ₹"
-                    value={priceMin}
-                    onChange={(e) => { setPriceMin(e.target.value); setPage(1); }}
-                    className={`w-full bg-slate-50 border border-gray-200 focus:outline-none focus:ring-1 ${borderFocus} rounded-lg px-2.5 py-1.5 text-xs text-gray-800 font-mono`}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <span className="text-[10px] text-gray-400 font-mono font-bold block">To (₹)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="Max ₹"
-                    value={priceMax}
-                    onChange={(e) => { setPriceMax(e.target.value); setPage(1); }}
-                    className={`w-full bg-slate-50 border border-gray-200 focus:outline-none focus:ring-1 ${borderFocus} rounded-lg px-2.5 py-1.5 text-xs text-gray-800 font-mono`}
-                  />
-                </div>
-              </div>
-              {(priceMin || priceMax) && (
-                <div className="text-[10px] text-right font-mono font-bold text-gray-500">
-                  Range: <span className="text-slate-900">₹{priceMin || "0"} - ₹{priceMax || "∞"}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Bulk B2B Sidebar Notice */}
-            <div className="pt-4 border-t border-gray-100 space-y-1.5">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-600 block">Bulk B2B Requirements</span>
-              <p className="text-[11px] text-gray-500 leading-relaxed font-serif">
-                Ordering wholesale? For Bulk B2B requests, contact us directly at <a href="mailto:sales@januzen.in" className="font-bold underline text-slate-800 hover:text-amber-600">sales@januzen.in</a>.
-              </p>
-            </div>
-
-          </div>
-        </aside>
-
-        {/* COMPREHENSIVE PRODUCT GRID */}
-        <main className="lg:col-span-3 space-y-8">
-          
-          {/* Top Panel Filter details & Sort */}
-          <div className="bg-white border border-gray-200/80 rounded-xl px-5 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm text-sm">
-            <span className="text-gray-500 font-mono text-xs">
-              Discovered <span className="font-extrabold text-gray-900">{total}</span> items in inventory catalog
-            </span>
-
             <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs text-gray-400 font-medium font-mono">Sort Order:</span>
+              <label htmlFor="shop-sort" className="text-xs font-medium text-muted">
+                Sort by
+              </label>
               <select
+                id="shop-sort"
                 value={sort}
-                onChange={(e) => { setSort(e.target.value); setPage(1); }}
-                className="bg-slate-50/60 border border-gray-200 py-1.5 px-3 rounded-lg text-xs font-bold text-gray-800 focus:outline-none cursor-pointer"
+                onChange={(e) => {
+                  setSort(e.target.value);
+                  setPage(1);
+                }}
+                className="cursor-pointer rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink focus:border-primary focus:outline-none"
               >
-                <option value="">Featured Defaults</option>
+                <option value="">Featured</option>
                 <option value="price-asc">Price: Low to High</option>
                 <option value="price-desc">Price: High to Low</option>
-                <option value="name-asc">Alphabetical: A to Z</option>
-                <option value="name-desc">Alphabetical: Z to A</option>
+                <option value="name-asc">Name: A to Z</option>
+                <option value="name-desc">Name: Z to A</option>
               </select>
             </div>
           </div>
 
-          {/* Real inventory grid */}
+          {/* Active filter chips */}
+          {(search || selectedCategory || priceMin || priceMax) && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setPage(1);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-ink hover:border-primary/40"
+                >
+                  <span>Search: &ldquo;{search}&rdquo;</span>
+                  <X className="h-3 w-3 text-muted" />
+                </button>
+              )}
+              {selectedCategory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory("");
+                    setPage(1);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-ink hover:border-primary/40"
+                >
+                  <span>{selectedCategory}</span>
+                  <X className="h-3 w-3 text-muted" />
+                </button>
+              )}
+              {(priceMin || priceMax) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPriceMin("");
+                    setPriceMax("");
+                    setPage(1);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-ink tabular-nums hover:border-primary/40"
+                >
+                  <span>
+                    ₹{priceMin || "0"} – ₹{priceMax || "∞"}
+                  </span>
+                  <X className="h-3 w-3 text-muted" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Inventory Grid */}
           {loading ? (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6 animate-pulse">
-              {[...Array(8)].map((_, i) => (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3">
+              {[...Array(6)].map((_, i) => (
                 <ProductCardSkeleton key={i} />
               ))}
             </div>
           ) : products.length === 0 ? (
-            <div className="py-16 text-center border border-dashed border-gray-200 rounded-2xl bg-slate-50/40">
-              <AlertCircle className="h-10 w-10 text-gray-300 mx-auto mb-3" />
-              <p className="text-gray-600 text-sm font-semibold">No products match current specifications</p>
-              <p className="text-gray-400 text-xs mt-1">Try relaxing filters or search terms.</p>
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line bg-surface px-6 py-16 text-center">
+              <AlertCircle className="mb-3 h-10 w-10 text-muted/60" />
+              <h2 className="font-display text-lg font-semibold text-ink">
+                No products match your filters
+              </h2>
+              <p className="mt-1 max-w-sm text-sm text-muted">
+                Try adjusting your search keywords, clearing a category filter, or widening your
+                price range.
+              </p>
               <button
+                type="button"
                 onClick={handleResetFilters}
-                className={`mt-4 text-xs font-bold text-white px-4 py-2 rounded-lg ${btnColor}`}
+                className="mt-5 cursor-pointer rounded-lg bg-primary px-5 py-2.5 text-xs font-semibold text-primary-fg transition-colors hover:bg-primary-hover"
               >
-                Clear Filters
+                Clear All Filters
               </button>
             </div>
           ) : (
-            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-6">
-              {products.map((p) => {
-                const isWishlisted = wishlistProductIds.includes(p.id);
-                const isOutOfStock = (p.stockQuantity ?? p.stock) === 0;
-                const isLowStock = !isOutOfStock && (p.stockQuantity ?? p.stock) <= (p.lowStockThreshold ?? 5);
-                const stockVal = p.stockQuantity ?? p.stock;
-                
-                const isCopied = copiedId === p.id;
-                const handleShareLink = (e: React.MouseEvent) => {
-                  e.stopPropagation();
-                  const shareUrl = `${window.location.origin}${window.location.pathname}?product=${p.id}`;
-                  navigator.clipboard.writeText(shareUrl).then(() => {
-                    setCopiedId(p.id);
-                    setTimeout(() => setCopiedId(null), 2000);
-                  });
-                };
-
-                return (
-                  <div
-                    key={p.id}
-                    className="gsap-shop-card group bg-white border border-gray-200/60 rounded-xl overflow-hidden shadow-sm flex flex-col justify-between relative group/tile"
-                    onMouseEnter={handleProductCardEnter}
-                    onMouseLeave={handleProductCardLeave}
-                  >
-                    <div className="relative overflow-hidden">
-                      <ImageWithLoader
-                        src={p.image}
-                        alt={p.name}
-                        className="w-full h-44 cursor-pointer"
-                        containerClassName="gsap-product-img w-full h-44"
-                        onClick={() => onNavigate("product-detail", { productId: p.id })}
-                      />
-                      
-                      {/* Integrated Heart Toggle & Share controls over image card */}
-                      <div className="absolute top-3 right-3 flex gap-1.5 z-10 opacity-100 sm:opacity-0 sm:group-hover/tile:opacity-100 transition-opacity">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (onToggleWishlist) onToggleWishlist(p.id, p.shop);
-                          }}
-                          onMouseEnter={handleActionBtnEnter}
-                          onMouseLeave={handleActionBtnLeave}
-                          className="h-7 w-7 rounded-full flex items-center justify-center border transition-all cursor-pointer action-btn-override wishlist-btn-override bg-white/90 backdrop-blur-sm"
-                          title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-                        >
-                          <Heart className={`h-3.5 w-3.5 transition-colors ${isWishlisted ? "fill-red-600 stroke-red-600" : ""}`} />
-                        </button>
-
-                        <button
-                          onClick={handleShareLink}
-                          onMouseEnter={handleActionBtnEnter}
-                          onMouseLeave={handleActionBtnLeave}
-                          className="h-7 w-7 rounded-full flex items-center justify-center border transition-all cursor-pointer action-btn-override bg-white/90 backdrop-blur-sm"
-                          title="Copy product link"
-                        >
-                          {isCopied ? (
-                            <Check className="h-3.5 w-3.5 text-teal-600" />
-                          ) : (
-                            <Share2 className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-
-                      {/* Inventory indicators */}
-                      {isOutOfStock ? (
-                        <span className="absolute top-3 left-3 text-[9px] font-extrabold uppercase bg-red-600 text-white px-2 py-0.5 rounded-full border border-red-500 shadow z-10">
-                          Out of Stock
-                        </span>
-                      ) : isLowStock ? (
-                        <span className="absolute top-3 left-3 text-[9px] font-extrabold uppercase bg-[#D4820A] text-white px-2 py-0.5 rounded-full border border-amber-500 shadow animate-pulse z-10">
-                          Only {stockVal} left!
-                        </span>
-                      ) : null}
-
-                      <span className={`gsap-product-badge absolute bottom-3 left-3 text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${badgeStyle} backdrop-blur-md z-10`}>
-                        {p.category}
-                      </span>
-                    </div>
-
-                    <div className="p-4 flex-grow flex flex-col justify-between">
-                      <div>
-                        <h3
-                          onClick={() => onNavigate("product-detail", { productId: p.id })}
-                          className={`font-serif text-sm font-bold text-gray-900 cursor-pointer line-clamp-1 ${textHoverColor}`}
-                          title={p.name}
-                        >
-                          {p.name}
-                        </h3>
-                        <p className="text-xs text-gray-500 mt-1 line-clamp-2 leading-relaxed min-h-[32px]">
-                          {p.description}
-                        </p>
-                      </div>
-
-                      <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
-                        <span className="font-mono text-base font-extrabold text-gray-950">₹{p.price.toFixed(2)}</span>
-                        
-                        <button
-                          onClick={() => onAddToBag(p)}
-                          disabled={isOutOfStock}
-                          className={`gsap-product-btn text-white text-xs font-bold py-1.5 px-3 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                            isOutOfStock 
-                              ? "bg-gray-200 text-gray-400 border border-gray-300 cursor-not-allowed" 
-                              : btnColor
-                          }`}
-                        >
-                          <ShoppingBag className="h-3.5 w-3.5" />
-                          {isOutOfStock ? "Sold Out" : "Add"}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3">
+              {products.map((p) => (
+                <ProductCard
+                  key={p.id}
+                  product={p}
+                  isWishlisted={wishlistProductIds.includes(p.id)}
+                  onToggleWishlist={
+                    onToggleWishlist
+                      ? (item) => onToggleWishlist(item.id, item.shop)
+                      : undefined
+                  }
+                  onAddToCart={onAddToBag}
+                  onSelect={(item) => onNavigate("product-detail", { productId: item.id })}
+                />
+              ))}
             </div>
           )}
 
-          {/* Pagination Controls */}
+          {/* Pagination */}
           {pages > 1 && (
-            <div className={`border-t border-gray-150 pt-5 flex items-center justify-between p-4 rounded-xl ${primaryLightBg}`}>
+            <div className="flex items-center justify-between rounded-xl border border-line bg-surface px-4 py-3.5 sm:px-5">
               <button
-                onClick={() => setPage(p => Math.max(p - 1, 1))}
+                type="button"
+                onClick={() => setPage((p) => Math.max(p - 1, 1))}
                 disabled={page === 1}
-                className="flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-gray-950 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
-                Previous Page
+                Previous
               </button>
-              
-              <span className="text-xs font-mono font-bold text-gray-600">
-                Page <span className="text-[#0D1B2A]">{page}</span> of {pages}
+
+              <span className="text-xs font-medium text-muted tabular-nums">
+                Page <span className="font-semibold text-ink">{page}</span> of {pages}
               </span>
 
               <button
-                onClick={() => setPage(p => Math.min(p + 1, pages))}
+                type="button"
+                onClick={() => setPage((p) => Math.min(p + 1, pages))}
                 disabled={page === pages}
-                className="flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-gray-950 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Next Page
+                Next
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           )}
 
-          <div className="border border-dashed border-gray-200 rounded-xl p-5 bg-slate-50 text-center space-y-1">
-            <p className="text-xs text-slate-600 font-serif">
-              💼 <b>Bulk B2B Requirements:</b> For specialized hospital procurements, retail distribution deals, corporate workspaces, and custom tax invoices, please contact us at <a href="mailto:sales@januzen.in" className="font-bold underline text-teal-600 hover:text-teal-700">sales@januzen.in</a>.
-            </p>
-            <p className="text-[11px] text-gray-400 italic">
-              You can also submit structured wholesale query tickets via our <span className="underline hover:text-teal-600 cursor-pointer font-bold" onClick={() => onNavigate("contact")}>Contact Enquiries desk</span>.
-            </p>
+          {/* B2B Wholesale Banner */}
+          <div className="flex flex-col items-start justify-between gap-4 rounded-xl border border-line bg-surface p-5 sm:flex-row sm:items-center sm:p-6">
+            <div className="space-y-1">
+              <h3 className="font-display text-sm font-semibold text-ink">
+                Ordering in bulk for your office or retail business?
+              </h3>
+              <p className="text-xs leading-relaxed text-muted">
+                Reach out to{" "}
+                <a
+                  href="mailto:sales@januzen.in"
+                  className="font-semibold text-primary hover:underline"
+                >
+                  sales@januzen.in
+                </a>{" "}
+                for volume pricing, corporate workspaces, distribution inquiries, and custom GST
+                tax invoices.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("contact")}
+              className="shrink-0 cursor-pointer rounded-lg border border-line bg-canvas px-4 py-2 text-xs font-semibold text-ink transition-colors hover:border-primary/40 hover:text-primary"
+            >
+              Contact Sales Desk
+            </button>
           </div>
-
         </main>
       </div>
-
     </div>
   );
 }

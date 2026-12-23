@@ -30,7 +30,7 @@ interface ParsedRow {
   rowIndex: number;
   sku: string;
   name: string;
-  shop: 'medicals' | 'stationery' | 'zenora' | 'levra';
+  shop: 'stationery' | 'levra';
   category: string;
   subcategory: string;
   brand: string;
@@ -91,22 +91,18 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
   if (!isOpen) return null;
 
   // --- SECTOR MAPPING & NORMALIZATION ---
-  const normalizeShop = (sectorRaw: any): 'medicals' | 'stationery' | 'zenora' | 'levra' | null => {
+  const normalizeShop = (sectorRaw: any): 'stationery' | 'levra' | null => {
     if (!sectorRaw) return null;
     const str = String(sectorRaw).trim().toLowerCase().replace(/[^a-z]/g, '');
-    if (str.includes('medical') || str.includes('nuthan')) return 'medicals';
     if (str.includes('stationery') || str.includes('ja')) return 'stationery';
-    if (str.includes('zenora')) return 'zenora';
     if (str.includes('levra')) return 'levra';
     return null;
   };
 
   const getShopDisplayName = (shop: string) => {
     switch (shop) {
-      case 'medicals': return 'NuthanMedicals';
       case 'stationery': return 'JA Stationery';
-      case 'zenora': return 'Zenora';
-      case 'levra': return 'Levra';
+      case 'levra': return 'Levra Essentials';
       default: return shop;
     }
   };
@@ -115,63 +111,63 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
   const handleDownloadTemplate = (format: 'xlsx' | 'csv') => {
     const templateData = [
       {
-        'SKU': 'JAN-MED-101',
-        'Product Name': 'Paracetamol 500mg Tablets',
-        'Sector': 'NuthanMedicals',
-        'Category': 'General Healthcare',
-        'Subcategory': 'Pain Relief',
-        'Brand': 'JANUZEN Pharmacy',
-        'Description': 'Fast relief from fever and acute bodily aches. Certified standard formulation.',
-        'Price': 45.00,
-        'Discount Price': 40.00,
-        'Stock': 500,
-        'Unit': 'pack',
-        'Image URL': 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=600&auto=format&fit=crop',
-        'Product Status': 'Active'
-      },
-      {
-        'SKU': 'JAN-STA-202',
+        'SKU': 'JAN-STA-101',
         'Product Name': 'A4 Executive Copier Paper 80GSM (500 Sheets)',
         'Sector': 'JA Stationery',
-        'Category': 'Paper Products',
-        'Subcategory': 'Printing Paper',
-        'Brand': 'JANUZEN Office',
-        'Description': 'High-opacity, Jam-free 80GSM premium copier paper suitable for double-sided high-speed printing.',
-        'Price': 280.00,
-        'Discount Price': 260.00,
-        'Stock': 1200,
+        'Category': 'Office Paper',
+        'Subcategory': 'Copier Sheets',
+        'Brand': 'JANUZEN Premium',
+        'Description': 'Ultra-smooth high brightness multi-purpose copier paper.',
+        'Price': 320.00,
+        'Discount Price': 299.00,
+        'Stock': 250,
         'Unit': 'ream',
-        'Image URL': 'https://images.unsplash.com/photo-1517842645767-c639042777db?w=600&auto=format&fit=crop',
+        'Image URL': 'https://images.unsplash.com/photo-1586075010923-2dd4570fb338?w=600&auto=format&fit=crop',
         'Product Status': 'Active'
       },
       {
-        'SKU': 'JAN-ZEN-303',
-        'Product Name': 'Ultra Premium Hydrating Facial Serum 50ml',
-        'Sector': 'Zenora',
-        'Category': 'Skincare',
-        'Subcategory': 'Serums',
-        'Brand': 'Zenora Luxury',
-        'Description': 'Advanced Hyaluronic Acid & Niacinamide formula for glowing skin vitality.',
-        'Price': 899.00,
-        'Discount Price': 749.00,
-        'Stock': 300,
-        'Unit': 'bottle',
-        'Image URL': 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=600&auto=format&fit=crop',
+        'SKU': 'JAN-LEV-202',
+        'Product Name': 'Levra Microfiber Cleaning Cloth Set (6-Pack)',
+        'Sector': 'Levra',
+        'Category': 'Cleaning Supplies',
+        'Subcategory': 'Cloths & Wipes',
+        'Brand': 'JANUZEN Living',
+        'Description': 'Ultra-soft, highly absorbent microfiber cloths for household cleaning.',
+        'Price': 349.00,
+        'Discount Price': 320.00,
+        'Stock': 150,
+        'Unit': 'pack',
+        'Image URL': 'https://images.unsplash.com/photo-1583947215259-38e31be8751f?w=600&auto=format&fit=crop',
+        'Product Status': 'Active'
+      },
+      {
+        'SKU': 'JAN-STA-303',
+        'Product Name': 'Hardcover Journal & Executive Planner A5',
+        'Sector': 'JA Stationery',
+        'Category': 'Diaries & Notebooks',
+        'Subcategory': 'Journals',
+        'Brand': 'JANUZEN Stationery',
+        'Description': 'Premium ribbon-marked threadbound hardcover journal with 100gsm acid-free pages.',
+        'Price': 699.00,
+        'Discount Price': 649.00,
+        'Stock': 75,
+        'Unit': 'piece',
+        'Image URL': 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=600&auto=format&fit=crop',
         'Product Status': 'Active'
       },
       {
         'SKU': 'JAN-LEV-404',
-        'Product Name': 'Levra Ergonomic Desk Organizer Tray',
+        'Product Name': 'Levra Eco-Friendly Bamboo Kitchen Cutting Board Set',
         'Sector': 'Levra',
-        'Category': 'Workspace',
-        'Subcategory': 'Desk Accessories',
+        'Category': 'Kitchen Essentials',
+        'Subcategory': 'Cutting Boards',
         'Brand': 'Levra Essentials',
-        'Description': 'Minimalist aluminum desk organizer tray for cables, pens, and accessories.',
-        'Price': 499.00,
-        'Discount Price': 450.00,
-        'Stock': 150,
-        'Unit': 'pc',
-        'Image URL': 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=600&auto=format&fit=crop',
+        'Description': '3-piece organic bamboo cutting boards with juice grooves for hygienic prep.',
+        'Price': 899.00,
+        'Discount Price': 799.00,
+        'Stock': 65,
+        'Unit': 'set',
+        'Image URL': 'https://images.unsplash.com/photo-1594385208974-2e75f9d8a84a?w=600&auto=format&fit=crop',
         'Product Status': 'Active'
       }
     ];
@@ -253,7 +249,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
           
           const shop = normalizeShop(rawSector);
           if (!shop) {
-            rowErrors.push('Invalid Sector/Division. Must be NuthanMedicals, JA Stationery, Zenora, or Levra');
+            rowErrors.push('Invalid Sector/Division. Must be JA Stationery or Levra Essentials');
           }
 
           if (!rawCategory) rowErrors.push('Missing required Category');
@@ -291,7 +287,7 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
             rowIndex,
             sku: rawSku,
             name: rawName,
-            shop: shop || 'medicals',
+            shop: shop || 'stationery',
             category: rawCategory,
             subcategory: rawSubcategory,
             brand: rawBrand || 'JANUZEN',
@@ -576,11 +572,9 @@ export const BulkProductImportModal: React.FC<BulkProductImportModalProps> = ({
                     onChange={(e) => setExportSector(e.target.value)}
                     className="w-full bg-white border border-gray-300 rounded-lg py-2 px-3 text-xs focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="all">All Divisions (NuthanMedicals, JA Stationery, Zenora, Levra)</option>
-                    <option value="medicals">NuthanMedicals Only</option>
+                    <option value="all">All Divisions (JA Stationery, Levra Essentials)</option>
                     <option value="stationery">JA Stationery Only</option>
-                    <option value="zenora">Zenora Only</option>
-                    <option value="levra">Levra Only</option>
+                    <option value="levra">Levra Essentials Only</option>
                   </select>
                 </div>
 

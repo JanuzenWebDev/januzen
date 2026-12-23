@@ -13,7 +13,20 @@ import multer from "multer";
 import fs from "fs";
 import crypto from "crypto";
 import Razorpay from "razorpay";
-import { Product, User, Order, Message, PaymentRecord } from "./src/types";
+import { Product, User, Order, Message, PaymentRecord, RewardsConfig } from "./src/types";
+import {
+  DEFAULT_REWARDS_CONFIG,
+  calculateOrderRewards,
+  getAuthoritativeUnitPricing,
+  sanitizeProductRewardSettings,
+  sanitizeRewardsConfig,
+} from "./src/utils/rewards";
+import {
+  appendRewardTransaction,
+  buildRewardsReport,
+  getUserRewardBalance,
+  getUserRewardSummary,
+} from "./server/rewardsLedger";
 import { dbClient, connectAndSeedDB, isMongo } from "./server/db";
 import sitemapRouter from "./server/routes/sitemap";
 import { generateInvoice, generateOfflineBill } from "./server/invoice";
@@ -233,16 +246,82 @@ async function createAndSendNotification(userId: string, title: string, content:
 
 const SETTINGS_FILE = path.join(process.cwd(), "data", "settings.json");
 
+interface SantaOfferSetting {
+  id: string;
+  message: string;
+  badge?: string;
+  ctaLabel?: string;
+  targetPage?: "stationery" | "levra" | "home" | "contact";
+  active: boolean;
+}
+
+interface SeasonalSettings {
+  christmasMode: boolean;
+  snowfallEnabled: boolean;
+  festiveDecorationsEnabled: boolean;
+  christmasHeroEnabled: boolean;
+  festiveCursorEnabled: boolean;
+  peekingSantaEnabled: boolean;
+  santaOffers: SantaOfferSetting[];
+}
+
 interface SystemSettings {
   shippingCostPerKm: number;
   deliveryDistanceKms: number;
   gstPercentage: number;
+  seasonalConfig: SeasonalSettings;
+  rewardsConfig: RewardsConfig;
 }
+
+const DEFAULT_SERVER_SANTA_OFFERS: SantaOfferSetting[] = [
+  {
+    id: "offer_free_ship",
+    badge: "FREE DELIVERY",
+    message: "Ho ho ho! Free shipping on orders over ₹1,000 across Hyderabad.",
+    ctaLabel: "Shop Now",
+    targetPage: "stationery",
+    active: true,
+  },
+  {
+    id: "offer_stationery_gifts",
+    badge: "GIFT PICKS",
+    message: "Thoughtful journals, pens & desk sets ready for Christmas gifting.",
+    ctaLabel: "JA Stationery",
+    targetPage: "stationery",
+    active: true,
+  },
+  {
+    id: "offer_levra_home",
+    badge: "HOME ESSENTIALS",
+    message: "Warm up your home this season with curated Levra Essentials.",
+    ctaLabel: "Explore Levra",
+    targetPage: "levra",
+    active: true,
+  },
+  {
+    id: "offer_corporate_gst",
+    badge: "BULK ORDERS",
+    message: "Need festive office hampers? Get GST invoicing on bulk orders.",
+    ctaLabel: "Request Quote",
+    targetPage: "contact",
+    active: true,
+  },
+];
 
 let systemSettings: SystemSettings = {
   shippingCostPerKm: 15,
   deliveryDistanceKms: 10,
   gstPercentage: 5,
+  seasonalConfig: {
+    christmasMode: true,
+    snowfallEnabled: true,
+    festiveDecorationsEnabled: true,
+    christmasHeroEnabled: true,
+    festiveCursorEnabled: true,
+    peekingSantaEnabled: true,
+    santaOffers: DEFAULT_SERVER_SANTA_OFFERS,
+  },
+  rewardsConfig: DEFAULT_REWARDS_CONFIG,
 };
 
 function loadSystemSettings() {
@@ -252,8 +331,12 @@ function loadSystemSettings() {
       fs.mkdirSync(parentDir, { recursive: true });
     }
     if (fs.existsSync(SETTINGS_FILE)) {
-      const data = fs.readFileSync(SETTINGS_FILE, "utf-8");
-      systemSettings = { ...systemSettings, ...JSON.parse(data) };
+      const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
+      systemSettings = {
+        ...systemSettings,
+        ...data,
+        rewardsConfig: sanitizeRewardsConfig(data.rewardsConfig),
+      };
     } else {
       fs.writeFileSync(SETTINGS_FILE, JSON.stringify(systemSettings, null, 2), "utf-8");
     }
@@ -338,7 +421,7 @@ async function startServer() {
   // --- API ROUTES ---
   app.get("/api/version", (req, res) => {
     res.json({
-      version: "v2.1.0",
+      version: "v3.3.0-prod",
       commit: process.env.RENDER_GIT_COMMIT || "local",
       timestamp: Date.now()
     });
@@ -895,33 +978,43 @@ async function startServer() {
 
   // Admin CRUD: Create product
   app.post("/api/admin/products", authenticateAdmin, async (req, res) => {
-    const { name, description, price, category, shop, stock, image, tags, featured, brand, pricePerPiece, piecesPerUnit, totalUnitsAvailable } = req.body;
+    const { name, description, price, mrp, discountPrice, category, shop, stock, image, tags, featured, brand, pricePerPiece, piecesPerUnit, totalUnitsAvailable, seasonalBadge, rewardSettings } = req.body;
 
     if (!name || !description || !price || !category || !shop) {
       return res.status(400).json({ error: "Missing required core product fields" });
     }
 
     try {
+      const parsedPrice = Math.max(0, parseFloat(price));
+      const parsedMrp = mrp !== undefined && mrp !== "" && Number.isFinite(parseFloat(mrp)) ? Math.max(parsedPrice, parseFloat(mrp)) : undefined;
+      const parsedDiscountPrice = discountPrice !== undefined && discountPrice !== "" && Number.isFinite(parseFloat(discountPrice)) ? Math.max(0, parseFloat(discountPrice)) : undefined;
       const resolvedPiecesPerUnit = piecesPerUnit !== undefined ? Math.max(1, parseInt(piecesPerUnit, 10)) : 1;
       const resolvedTotalUnits = totalUnitsAvailable !== undefined ? Math.max(0, parseInt(totalUnitsAvailable, 10)) : Math.max(0, parseInt(stock || "0", 10));
       const calculatedStock = resolvedPiecesPerUnit * resolvedTotalUnits;
+      const allowedBadges = ["", "Christmas Pick", "Holiday Special", "Perfect Gift", "Festive Collection"];
+      const safeBadge = typeof seasonalBadge === "string" && allowedBadges.includes(seasonalBadge) ? seasonalBadge : "";
+      const safeRewardSettings = sanitizeProductRewardSettings(rewardSettings);
 
       const newProduct: Product = {
         id: "p_" + Date.now(),
         name,
         description,
-        price: parseFloat(price),
+        price: parsedPrice,
+        ...(parsedMrp !== undefined ? { mrp: parsedMrp } : {}),
+        ...(parsedDiscountPrice !== undefined ? { discountPrice: parsedDiscountPrice } : {}),
         category,
-        shop: shop as "medicals" | "stationery" | "levra" | "zenora",
+        shop: shop as "stationery" | "levra",
         stock: calculatedStock,
         image: image || "https://images.unsplash.com/photo-1517842645767-c639042777db?w=600&auto=format&fit=crop",
         tags: Array.isArray(tags) ? tags : (tags ? String(tags).split(",").map(t => t.trim()) : []),
         featured: !!featured,
         isActive: true,
         brand: brand || "JANUZEN",
-        pricePerPiece: pricePerPiece !== undefined ? parseFloat(pricePerPiece) : parseFloat(price),
+        pricePerPiece: pricePerPiece !== undefined ? parseFloat(pricePerPiece) : parsedPrice,
         piecesPerUnit: resolvedPiecesPerUnit,
-        totalUnitsAvailable: resolvedTotalUnits
+        totalUnitsAvailable: resolvedTotalUnits,
+        seasonalBadge: safeBadge as Product["seasonalBadge"],
+        ...(safeRewardSettings ? { rewardSettings: safeRewardSettings } : {})
       };
 
       await dbClient.createProduct(newProduct);
@@ -944,16 +1037,36 @@ async function startServer() {
         return res.status(404).json({ error: "Product not found" });
       }
 
-      const { name, description, price, category, shop, stock, image, tags, featured, brand, pricePerPiece, piecesPerUnit, totalUnitsAvailable } = req.body;
+      const { name, description, price, mrp, discountPrice, category, shop, stock, image, tags, featured, brand, pricePerPiece, piecesPerUnit, totalUnitsAvailable, seasonalBadge, rewardSettings } = req.body;
 
+      const resolvedPrice = price !== undefined ? Math.max(0, parseFloat(price)) : current.price;
+      const resolvedMrp =
+        mrp !== undefined
+          ? (mrp === "" || mrp === null ? undefined : Math.max(resolvedPrice, parseFloat(mrp)))
+          : current.mrp;
+      const resolvedDiscountPrice =
+        discountPrice !== undefined
+          ? (discountPrice === "" || discountPrice === null ? 0 : Math.max(0, parseFloat(discountPrice)))
+          : current.discountPrice;
       const resolvedPiecesPerUnit = piecesPerUnit !== undefined ? Math.max(1, parseInt(piecesPerUnit, 10)) : (current.piecesPerUnit || 1);
       const resolvedTotalUnits = totalUnitsAvailable !== undefined ? Math.max(0, parseInt(totalUnitsAvailable, 10)) : (stock !== undefined ? Math.max(0, parseInt(stock, 10)) : (current.totalUnitsAvailable || current.stock));
       const calculatedStock = piecesPerUnit !== undefined || totalUnitsAvailable !== undefined ? (resolvedPiecesPerUnit * resolvedTotalUnits) : (stock !== undefined ? parseInt(stock, 10) : current.stock);
+      const allowedBadges = ["", "Christmas Pick", "Holiday Special", "Perfect Gift", "Festive Collection"];
+      const safeBadge =
+        seasonalBadge !== undefined
+          ? (typeof seasonalBadge === "string" && allowedBadges.includes(seasonalBadge) ? seasonalBadge : "")
+          : (current.seasonalBadge || "");
+      const safeRewardSettings =
+        rewardSettings !== undefined
+          ? sanitizeProductRewardSettings(rewardSettings)
+          : current.rewardSettings;
 
       const updates: Partial<Product> = {
         name: name !== undefined ? name : current.name,
         description: description !== undefined ? description : current.description,
-        price: price !== undefined ? parseFloat(price) : current.price,
+        price: resolvedPrice,
+        mrp: resolvedMrp,
+        discountPrice: resolvedDiscountPrice,
         category: category !== undefined ? category : current.category,
         shop: shop !== undefined ? shop : current.shop,
         stock: calculatedStock,
@@ -961,9 +1074,11 @@ async function startServer() {
         tags: tags !== undefined ? (Array.isArray(tags) ? tags : String(tags).split(",").map(t => t.trim())) : current.tags,
         featured: featured !== undefined ? !!featured : current.featured,
         brand: brand !== undefined ? brand : (current.brand || "JANUZEN"),
-        pricePerPiece: pricePerPiece !== undefined ? parseFloat(pricePerPiece) : (current.pricePerPiece || current.price),
+        pricePerPiece: pricePerPiece !== undefined ? parseFloat(pricePerPiece) : (current.pricePerPiece || resolvedPrice),
         piecesPerUnit: resolvedPiecesPerUnit,
-        totalUnitsAvailable: resolvedTotalUnits
+        totalUnitsAvailable: resolvedTotalUnits,
+        seasonalBadge: safeBadge as Product["seasonalBadge"],
+        rewardSettings: safeRewardSettings
       };
 
       const updated = await dbClient.updateProduct(req.params.id, updates);
@@ -1030,66 +1145,97 @@ async function startServer() {
 
   // --- ORDERS ---
 
-  // Order Placement
+  // Order Placement (with authoritative pricing & JANUZEN Rewards calculation/ledger writes)
   app.post("/api/orders", authenticateToken, async (req: any, res) => {
-    const { items, shippingAddress, paymentMethod, couponCode } = req.body;
+    const { items, shippingAddress, paymentMethod, couponCode, redeemPoints } = req.body;
 
-    if (!items || !items.length || !shippingAddress) {
+    if (!items || !Array.isArray(items) || !items.length || !shippingAddress) {
       return res.status(400).json({ error: "Empty shopping basket or shipping forms missing." });
     }
 
     try {
       const orderItems: any[] = [];
-      let subtotal = 0;
+      const rewardInputItems: Array<{ product: Product; quantity: number; selectedOptionName?: string }> = [];
+      let subtotalPaise = 0;
 
-      // Validate elements stock
+      // Validate elements, stock, and read authoritative MRP/selling pricing from DB (never trust client price)
       for (const item of items) {
-        const prod = await dbClient.getProductById(item.productId);
+        const safeQty = Math.floor(Number(item?.quantity));
+        if (!item?.productId || !Number.isFinite(safeQty) || safeQty <= 0 || safeQty > 1000) {
+          return res.status(400).json({ error: "Invalid product or quantity in order request." });
+        }
+        const prod = await dbClient.getProductById(String(item.productId));
         if (!prod) {
           return res.status(400).json({ error: `Product variant with id [${item.productId}] could not be retrieved.` });
         }
-        if (prod.stock < item.quantity) {
+        if (prod.stock < safeQty) {
           return res.status(400).json({ error: `Insufficient stock for product [${prod.name}]. Currently only ${prod.stock} items left.` });
         }
 
-        let price = prod.price;
-        let name = prod.name;
-        if (item.selectedOption) {
-          price = item.selectedOption.price;
-          name = `${prod.name} (${item.selectedOption.name})`;
-        }
-        subtotal += price * item.quantity;
-        
+        const optName =
+          item.selectedOption && typeof item.selectedOption.name === "string"
+            ? item.selectedOption.name
+            : undefined;
+        const matchedOption =
+          optName && Array.isArray(prod.options)
+            ? prod.options.find((opt) => opt.name === optName)
+            : undefined;
+
+        const { mrpUnit, sellingUnit } = getAuthoritativeUnitPricing(prod, matchedOption?.name);
+        const name = matchedOption ? `${prod.name} (${matchedOption.name})` : prod.name;
+        subtotalPaise += Math.round(sellingUnit * 100) * safeQty;
+
         orderItems.push({
           productId: prod.id,
-          name: name,
-          price: price,
-          quantity: item.quantity,
+          name,
+          price: sellingUnit,
+          mrp: mrpUnit,
+          quantity: safeQty,
           image: prod.image,
           shop: prod.shop,
-          selectedOption: item.selectedOption
+          selectedOption: matchedOption ? { name: matchedOption.name, price: sellingUnit } : undefined,
+        });
+
+        rewardInputItems.push({
+          product: prod,
+          quantity: safeQty,
+          selectedOptionName: matchedOption?.name,
         });
       }
 
-      // Compute Coupon discount
+      const subtotal = Math.round(subtotalPaise) / 100;
+
+      // Compute Coupon discount strictly from DB
       let discount = 0;
-      if (couponCode) {
+      if (couponCode && typeof couponCode === "string") {
         const coupons = await dbClient.getCoupons();
-        const matched = coupons.find(c => c.code.toUpperCase() === couponCode.trim().toUpperCase() && c.isActive);
-        if (matched) {
-          if (subtotal >= matched.minBasketValue) {
-            if (matched.discountType === "percentage") {
-              discount = Math.round((subtotal * (matched.discountValue / 100)) * 100) / 100;
-            } else {
-              discount = Math.min(subtotal, matched.discountValue);
-            }
+        const matched = coupons.find((c) => c.code.toUpperCase() === couponCode.trim().toUpperCase() && c.isActive);
+        if (matched && subtotal >= matched.minBasketValue) {
+          if (matched.discountType === "percentage") {
+            discount = Math.round((subtotal * (matched.discountValue / 100)) * 100) / 100;
+          } else {
+            discount = Math.min(subtotal, matched.discountValue);
           }
         }
       }
 
-      const postDiscountSubtotal = Math.max(0, subtotal - discount);
+      // Authoritative JANUZEN Rewards calculation & redemption check
+      const rewardsConfig = sanitizeRewardsConfig(systemSettings.rewardsConfig);
+      const userBalance = getUserRewardBalance(req.user.id);
+      const requestedRedeem = Math.max(0, Math.floor(Number(redeemPoints) || 0));
 
-      // Taxes & Deliver pricing calculations
+      const rewardsSummary = calculateOrderRewards({
+        items: rewardInputItems,
+        config: rewardsConfig,
+        couponDiscountInr: discount,
+        requestedRedeemPoints: requestedRedeem,
+        availableUserPoints: userBalance,
+      });
+
+      const loyaltyDiscount = rewardsSummary.loyaltyDiscountInr;
+      const postDiscountSubtotal = Math.max(0, Math.round((subtotal - discount - loyaltyDiscount) * 100) / 100);
+
+      // Taxes & Delivery pricing calculations
       const shipping = subtotal >= 1000 ? 0 : (systemSettings.deliveryDistanceKms * systemSettings.shippingCostPerKm);
       const tax = Math.round((postDiscountSubtotal * (systemSettings.gstPercentage / 100)) * 100) / 100;
       const total = Math.round((postDiscountSubtotal + tax + shipping) * 100) / 100;
@@ -1106,7 +1252,7 @@ async function startServer() {
       const invoiceIdCode = `INV-${yyyy}${mm}${dd}-${randCode}`;
 
       const newOrder: any = {
-        id: "o_" + Date.now(),
+        id: "o_" + Date.now() + "_" + crypto.randomBytes(2).toString("hex"),
         orderId: orderIdCode,
         invoiceId: invoiceIdCode,
         userId: req.user.id,
@@ -1118,15 +1264,43 @@ async function startServer() {
         totals: {
           subtotal,
           discount,
+          loyaltyDiscount,
+          redeemedPoints: rewardsSummary.redeemedPoints,
           shipping,
           tax,
-          total
+          total,
         },
+        rewardsSummary,
         status: "placed",
         paymentMethod: paymentMethod || "Cash on Delivery",
         createdAt: new Date().toISOString(),
-        stockAdjusted: true
+        stockAdjusted: true,
       };
+
+      // Record loyalty redemption BEFORE finalizing order to prevent double-spend
+      if (rewardsSummary.redeemedPoints > 0) {
+        appendRewardTransaction({
+          userId: req.user.id,
+          userName: req.user.name,
+          userEmail: req.user.email,
+          orderId: newOrder.id,
+          orderCode: orderIdCode,
+          type: "redeem",
+          points: -rewardsSummary.redeemedPoints,
+          description: `Redeemed ${rewardsSummary.redeemedPoints} pts (-₹${loyaltyDiscount.toFixed(2)}) on order ${orderIdCode}`,
+          idempotencyKey: `redeem_${newOrder.id}`,
+          metadata: {
+            pointValueInr: rewardsConfig.pointValueInr,
+            loyaltyDiscountInr: loyaltyDiscount,
+            orderTotal: total,
+            ruleSnapshot: {
+              defaultBasis: rewardsConfig.defaultBasis,
+              pointValueInr: rewardsConfig.pointValueInr,
+              maxRedemptionPercentOfOrder: rewardsConfig.maxRedemptionPercentOfOrder,
+            },
+          },
+        });
+      }
 
       // Deduct product stock immediately
       for (const item of orderItems) {
@@ -1137,18 +1311,54 @@ async function startServer() {
           const newUnitsAvailable = Math.floor(newStock / piecesPerUnit);
           await dbClient.updateProduct(item.productId, {
             stock: newStock,
-            totalUnitsAvailable: newUnitsAvailable
+            totalUnitsAvailable: newUnitsAvailable,
           });
         }
       }
 
       await dbClient.createOrder(newOrder);
 
+      // Credit immutable earned reward points with full calculation snapshot
+      if (rewardsSummary.totalEarnedPoints > 0) {
+        appendRewardTransaction({
+          userId: req.user.id,
+          userName: req.user.name,
+          userEmail: req.user.email,
+          orderId: newOrder.id,
+          orderCode: orderIdCode,
+          type: "earn",
+          points: rewardsSummary.totalEarnedPoints,
+          description: `Earned ${rewardsSummary.totalEarnedPoints} pts on order ${orderIdCode}`,
+          idempotencyKey: `earn_${newOrder.id}`,
+          metadata: {
+            pointValueInr: rewardsConfig.pointValueInr,
+            basisBreakdown: rewardsSummary.basisBreakdown,
+            loyaltyDiscountInr: loyaltyDiscount,
+            couponDiscount: discount,
+            orderTotal: total,
+            lineItems: rewardsSummary.lines,
+            ruleSnapshot: {
+              defaultBasis: rewardsConfig.defaultBasis,
+              defaultRateType: rewardsConfig.defaultRateType,
+              defaultRateValue: rewardsConfig.defaultRateValue,
+              defaultFixedPoints: rewardsConfig.defaultFixedPoints,
+              roundingPolicy: rewardsConfig.roundingPolicy,
+              minEligiblePurchaseAmount: rewardsConfig.minEligiblePurchaseAmount,
+              maxPointsPerProduct: rewardsConfig.maxPointsPerProduct,
+              maxPointsPerOrder: rewardsConfig.maxPointsPerOrder,
+              excludedCategories: rewardsConfig.excludedCategories,
+            },
+          },
+        });
+      }
+
+      const updatedBalance = getUserRewardBalance(req.user.id);
+
       // Create a notification immediately for the user
       await createAndSendNotification(
         newOrder.userId,
         "Order Placed Successfully",
-        `Hi ${newOrder.userName}, your order ${newOrder.orderId} has been placed successfully! Your delivery verification OTP is [${deliveryOTP}]. Total amount: ₹${total.toFixed(2)}. We will notify you when it's dispatched.`,
+        `Hi ${newOrder.userName}, your order ${newOrder.orderId} has been placed successfully! Your delivery verification OTP is [${deliveryOTP}]. Total amount: ₹${total.toFixed(2)}.${rewardsSummary.totalEarnedPoints > 0 ? ` You earned ${rewardsSummary.totalEarnedPoints} JANUZEN Rewards pts!` : ""}`,
         "/orders",
         undefined,
         newOrder.id
@@ -1157,16 +1367,19 @@ async function startServer() {
       res.status(201).json({
         message: "Order placed successfully!",
         order: newOrder,
+        rewardsBalance: updatedBalance,
         shareLinks: {
           whatsapp: `https://wa.me/?text=${encodeURIComponent(
-            `Hi! I just placed an order with JANUZEN Global LLP 🛍️\n\nOrder ID: ${orderIdCode}\nTotal: ₹${total}\n\nView products at: https://januzen.in`
+            `Hi! I just placed an order with Januzen Enterprises LLP\n\nOrder ID: ${orderIdCode}\nTotal: ₹${total}\n\nView products at: https://januzen.in`
           )}`,
-          invoiceNote: "Invoice will be available for download in your dashboard once confirmed."
-        }
+          invoiceNote: "Invoice will be available for download in your dashboard once confirmed.",
+        },
       });
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      res.status(500).json({ error: "Internal server error during order checkout." });
+      res.status(e?.message?.includes("Insufficient loyalty") ? 400 : 500).json({
+        error: e?.message || "Internal server error during order checkout.",
+      });
     }
   });
 
@@ -1309,7 +1522,7 @@ async function startServer() {
 
   // Admin update settings
   app.put("/api/admin/settings", authenticateAdmin, async (req, res) => {
-    const { shippingCostPerKm, deliveryDistanceKms, gstPercentage } = req.body;
+    const { shippingCostPerKm, deliveryDistanceKms, gstPercentage, seasonalConfig, rewardsConfig } = req.body;
     
     if (shippingCostPerKm !== undefined && typeof shippingCostPerKm === "number") {
       systemSettings.shippingCostPerKm = shippingCostPerKm;
@@ -1320,12 +1533,256 @@ async function startServer() {
     if (gstPercentage !== undefined && typeof gstPercentage === "number") {
       systemSettings.gstPercentage = gstPercentage;
     }
+    if (seasonalConfig && typeof seasonalConfig === "object") {
+      const currentSeasonal = systemSettings.seasonalConfig || {
+        christmasMode: true,
+        snowfallEnabled: true,
+        festiveDecorationsEnabled: true,
+        christmasHeroEnabled: true,
+        festiveCursorEnabled: true,
+        peekingSantaEnabled: true,
+        santaOffers: DEFAULT_SERVER_SANTA_OFFERS,
+      };
+      const allowedTargets = new Set(["stationery", "levra", "home", "contact"]);
+      const sanitizedOffers: SantaOfferSetting[] = Array.isArray(seasonalConfig.santaOffers)
+        ? seasonalConfig.santaOffers
+            .filter((o: any) => o && typeof o === "object" && typeof o.message === "string" && o.message.trim().length > 0)
+            .slice(0, 12)
+            .map((o: any, idx: number) => ({
+              id: typeof o.id === "string" && o.id.trim() ? o.id.trim() : `offer_${idx}_${Date.now()}`,
+              message: String(o.message).trim().slice(0, 140),
+              badge: typeof o.badge === "string" ? o.badge.trim().slice(0, 24) : "",
+              ctaLabel: typeof o.ctaLabel === "string" ? o.ctaLabel.trim().slice(0, 24) : "Shop Now",
+              targetPage: allowedTargets.has(o.targetPage) ? o.targetPage : "stationery",
+              active: typeof o.active === "boolean" ? o.active : true,
+            }))
+        : (currentSeasonal.santaOffers || DEFAULT_SERVER_SANTA_OFFERS);
+
+      systemSettings.seasonalConfig = {
+        christmasMode: typeof seasonalConfig.christmasMode === "boolean" ? seasonalConfig.christmasMode : currentSeasonal.christmasMode,
+        snowfallEnabled: typeof seasonalConfig.snowfallEnabled === "boolean" ? seasonalConfig.snowfallEnabled : currentSeasonal.snowfallEnabled,
+        festiveDecorationsEnabled: typeof seasonalConfig.festiveDecorationsEnabled === "boolean" ? seasonalConfig.festiveDecorationsEnabled : currentSeasonal.festiveDecorationsEnabled,
+        christmasHeroEnabled: typeof seasonalConfig.christmasHeroEnabled === "boolean" ? seasonalConfig.christmasHeroEnabled : currentSeasonal.christmasHeroEnabled,
+        festiveCursorEnabled: typeof seasonalConfig.festiveCursorEnabled === "boolean" ? seasonalConfig.festiveCursorEnabled : currentSeasonal.festiveCursorEnabled,
+        peekingSantaEnabled: typeof seasonalConfig.peekingSantaEnabled === "boolean" ? seasonalConfig.peekingSantaEnabled : (currentSeasonal.peekingSantaEnabled ?? true),
+        santaOffers: sanitizedOffers,
+      };
+    }
+    if (rewardsConfig && typeof rewardsConfig === "object") {
+      systemSettings.rewardsConfig = sanitizeRewardsConfig(rewardsConfig);
+    }
 
     saveSystemSettings();
     res.json({ message: "System configurations updated successfully", settings: systemSettings });
   });
 
-  // Client request cancel order
+  // --- JANUZEN REWARDS API ENDPOINTS ---
+
+  // Authenticated customer balance & immutable transaction history
+  app.get("/api/rewards/me", authenticateToken, (req: any, res) => {
+    const config = sanitizeRewardsConfig(systemSettings.rewardsConfig);
+    const summary = getUserRewardSummary(req.user.id, config.pointValueInr);
+    res.json({
+      ...summary,
+      config: {
+        enabled: config.enabled,
+        redemptionEnabled: config.redemptionEnabled,
+        defaultBasis: config.defaultBasis,
+        defaultRateType: config.defaultRateType,
+        defaultRateValue: config.defaultRateValue,
+        defaultFixedPoints: config.defaultFixedPoints,
+        roundingPolicy: config.roundingPolicy,
+        pointValueInr: config.pointValueInr,
+        minPointsToRedeem: config.minPointsToRedeem,
+        maxRedemptionPercentOfOrder: config.maxRedemptionPercentOfOrder,
+        minEligiblePurchaseAmount: config.minEligiblePurchaseAmount,
+        excludedCategories: config.excludedCategories,
+      },
+    });
+  });
+
+  // Server-authoritative reward estimate for checkout (never trusts frontend prices or MRPs)
+  app.post("/api/rewards/estimate", async (req: any, res) => {
+    try {
+      const { items, couponCode, redeemPoints } = req.body || {};
+      if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: "Cart items are required for rewards calculation." });
+      }
+
+      // Check optional bearer token for personalized balance/redemption bounds
+      let availableUserPoints = 0;
+      const authHeader = req.headers["authorization"];
+      if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+        try {
+          const decoded: any = jwt.verify(authHeader.split(" ")[1], JWT_SECRET);
+          if (decoded?.id) availableUserPoints = getUserRewardBalance(decoded.id);
+        } catch {
+          // Ignore invalid optional auth header for public estimate
+        }
+      }
+
+      const rewardInputItems: Array<{ product: Product; quantity: number; selectedOptionName?: string }> = [];
+      let subtotal = 0;
+
+      for (const item of items.slice(0, 100)) {
+        const safeQty = Math.floor(Number(item?.quantity));
+        if (!item?.productId || !Number.isFinite(safeQty) || safeQty <= 0) continue;
+        const prod = await dbClient.getProductById(String(item.productId));
+        if (!prod) continue;
+        const optName =
+          item.selectedOption && typeof item.selectedOption.name === "string"
+            ? item.selectedOption.name
+            : undefined;
+        const matchedOpt =
+          optName && Array.isArray(prod.options)
+            ? prod.options.find((o) => o.name === optName)
+            : undefined;
+        const { sellingUnit } = getAuthoritativeUnitPricing(prod, matchedOpt?.name);
+        subtotal += sellingUnit * safeQty;
+        rewardInputItems.push({
+          product: prod,
+          quantity: safeQty,
+          selectedOptionName: matchedOpt?.name,
+        });
+      }
+
+      let couponDiscountInr = 0;
+      if (couponCode && typeof couponCode === "string") {
+        const coupons = await dbClient.getCoupons();
+        const matched = coupons.find((c) => c.code.toUpperCase() === couponCode.trim().toUpperCase() && c.isActive);
+        if (matched && subtotal >= matched.minBasketValue) {
+          couponDiscountInr =
+            matched.discountType === "percentage"
+              ? Math.round((subtotal * (matched.discountValue / 100)) * 100) / 100
+              : Math.min(subtotal, matched.discountValue);
+        }
+      }
+
+      const config = sanitizeRewardsConfig(systemSettings.rewardsConfig);
+      const summary = calculateOrderRewards({
+        items: rewardInputItems,
+        config,
+        couponDiscountInr,
+        requestedRedeemPoints: Math.max(0, Math.floor(Number(redeemPoints) || 0)),
+        availableUserPoints,
+      });
+
+      res.json({
+        estimate: summary,
+        availableUserPoints,
+      });
+    } catch (e) {
+      console.error("[REWARDS] Estimate error:", e);
+      res.status(500).json({ error: "Failed to calculate rewards estimate." });
+    }
+  });
+
+  // Admin: Server-side rewards simulator & product rule preview
+  app.post("/api/admin/rewards/simulate", authenticateAdmin, async (req, res) => {
+    try {
+      const {
+        mrp,
+        sellingPrice,
+        discount = 0,
+        quantity = 1,
+        basis,
+        rateType,
+        rateValue,
+        fixedPoints,
+        roundingPolicy,
+        maxPointsPerProduct,
+        maxPointsPerOrder,
+        productId,
+        configOverride,
+      } = req.body || {};
+
+      const baseConfig = configOverride
+        ? sanitizeRewardsConfig(configOverride)
+        : sanitizeRewardsConfig(systemSettings.rewardsConfig);
+
+      const simConfig: RewardsConfig = {
+        ...baseConfig,
+        ...(basis ? { defaultBasis: basis } : {}),
+        ...(rateType ? { defaultRateType: rateType } : {}),
+        ...(rateValue !== undefined ? { defaultRateValue: Number(rateValue) } : {}),
+        ...(fixedPoints !== undefined ? { defaultFixedPoints: Number(fixedPoints) } : {}),
+        ...(roundingPolicy ? { roundingPolicy } : {}),
+        ...(maxPointsPerProduct !== undefined ? { maxPointsPerProduct: maxPointsPerProduct === "" || maxPointsPerProduct === null ? null : Number(maxPointsPerProduct) } : {}),
+        ...(maxPointsPerOrder !== undefined ? { maxPointsPerOrder: maxPointsPerOrder === "" || maxPointsPerOrder === null ? null : Number(maxPointsPerOrder) } : {}),
+      };
+
+      let targetProduct: Product | null = null;
+      if (productId) {
+        targetProduct = await dbClient.getProductById(String(productId), true);
+      }
+
+      const simProduct: Pick<Product, "id" | "name" | "category" | "shop" | "price" | "mrp" | "discountPrice" | "options" | "rewardSettings"> =
+        targetProduct || {
+          id: "sim_item",
+          name: "Simulated Product",
+          category: "Simulation",
+          shop: "stationery",
+          price: Math.max(0, Number(sellingPrice) || 0),
+          mrp: Math.max(0, Number(mrp) || Number(sellingPrice) || 0),
+        };
+
+      const safeQty = Math.max(1, Math.floor(Number(quantity) || 1));
+      const overrideMrp = mrp !== undefined && mrp !== "" ? Math.max(0, Number(mrp)) : undefined;
+      const overrideSell = sellingPrice !== undefined && sellingPrice !== "" ? Math.max(0, Number(sellingPrice)) : undefined;
+
+      const result = calculateOrderRewards({
+        items: [
+          {
+            product: simProduct,
+            quantity: safeQty,
+            overrideMrpUnit: overrideMrp,
+            overrideSellingUnit: overrideSell,
+          },
+        ],
+        config: sanitizeRewardsConfig(simConfig),
+        couponDiscountInr: Math.max(0, Number(discount) || 0),
+      });
+
+      res.json({ simulation: result });
+    } catch (e) {
+      console.error("[REWARDS] Simulate error:", e);
+      res.status(500).json({ error: "Failed to run reward simulation." });
+    }
+  });
+
+  // Admin: Comprehensive Rewards Reporting & Audit Ledger
+  app.get("/api/admin/rewards/report", authenticateAdmin, (req, res) => {
+    const config = sanitizeRewardsConfig(systemSettings.rewardsConfig);
+    res.json({
+      config,
+      report: buildRewardsReport(config),
+    });
+  });
+
+  // Admin: Manual point adjustment (logged immutably)
+  app.post("/api/admin/rewards/adjust", authenticateAdmin, async (req: any, res) => {
+    try {
+      const { userId, points, reason } = req.body || {};
+      const pts = Math.round(Number(points));
+      if (!userId || !Number.isFinite(pts) || pts === 0 || Math.abs(pts) > 100000) {
+        return res.status(400).json({ error: "Provide a valid user ID and non-zero point adjustment." });
+      }
+      const { transaction } = appendRewardTransaction({
+        userId: String(userId),
+        type: "adjustment",
+        points: pts,
+        description: reason ? String(reason).trim().slice(0, 200) : `Admin adjustment (${pts > 0 ? "+" : ""}${pts} pts)`,
+        metadata: {
+          pointValueInr: sanitizeRewardsConfig(systemSettings.rewardsConfig).pointValueInr,
+        },
+      });
+      res.status(201).json({ message: "Reward adjustment recorded.", transaction });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "Failed to record adjustment." });
+    }
+  });
+
+  // Client request cancel order (automatically reverses earned & refunds redeemed points)
   app.put("/api/orders/:id/cancel", authenticateToken, async (req: any, res) => {
     try {
       const orders = await dbClient.getOrders(req.user.id);
@@ -1342,6 +1799,35 @@ async function startServer() {
       const updatedOrder = await dbClient.updateOrderStatus(req.params.id, "cancelled", "Cancelled by client auto-request.");
       if (!updatedOrder) {
         return res.status(404).json({ error: "Failed to apply cancellation status." });
+      }
+
+      // Reverse earned points & refund redeemed points idempotently
+      const summary = (find as any).rewardsSummary;
+      if (summary?.totalEarnedPoints > 0) {
+        appendRewardTransaction({
+          userId: find.userId,
+          userName: find.userName,
+          userEmail: find.userEmail,
+          orderId: find.id,
+          orderCode: find.orderId,
+          type: "reversal",
+          points: -summary.totalEarnedPoints,
+          description: `Reversed ${summary.totalEarnedPoints} earned pts after cancellation of ${find.orderId}`,
+          idempotencyKey: `rev_earn_${find.id}`,
+        });
+      }
+      if (summary?.redeemedPoints > 0) {
+        appendRewardTransaction({
+          userId: find.userId,
+          userName: find.userName,
+          userEmail: find.userEmail,
+          orderId: find.id,
+          orderCode: find.orderId,
+          type: "reversal",
+          points: summary.redeemedPoints,
+          description: `Refunded ${summary.redeemedPoints} redeemed pts after cancellation of ${find.orderId}`,
+          idempotencyKey: `rev_redeem_${find.id}`,
+        });
       }
 
       await createAndSendNotification(
@@ -2271,44 +2757,44 @@ async function startServer() {
 
   // Real-time notifications stream (SSE)
   app.get("/api/updates/stream", (req, res) => {
+    const token = req.query.token as string;
+    if (!token) {
+      return res.status(401).json({ error: "Unauthorized: Missing token" });
+    }
+
+    let decodedUser: any;
+    try {
+      decodedUser = jwt.verify(token, JWT_SECRET);
+    } catch (err) {
+      return res.status(401).json({ error: "Unauthorized: Invalid token" });
+    }
+
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
     res.setHeader("Content-Encoding", "none");
     res.flushHeaders();
 
-    const token = req.query.token as string;
-    if (!token) {
-      res.write(`event: error\ndata: ${JSON.stringify({ error: "Unauthorized: Missing token" })}\n\n`);
-      return res.end();
-    }
+    const conn = {
+      userId: decodedUser.id,
+      role: decodedUser.role || "customer",
+      res
+    };
 
-    try {
-      const decodedUser: any = jwt.verify(token, JWT_SECRET);
-      const conn = {
-        userId: decodedUser.id,
-        role: decodedUser.role || "customer",
-        res
-      };
+    sseConnections.add(conn);
 
-      sseConnections.add(conn);
+    // Send initial connection success event
+    res.write(`event: connected\ndata: ${JSON.stringify({ message: "Successfully connected to JANUZEN real-time alert stream" })}\n\n`);
 
-      // Send initial connection success event
-      res.write(`event: connected\ndata: ${JSON.stringify({ message: "Successfully connected to JANUZEN real-time alert stream" })}\n\n`);
+    // Keep alive heartbeat (ping) every 25 seconds
+    const pingInterval = setInterval(() => {
+      res.write(`:\n\n`);
+    }, 25000);
 
-      // Keep alive heartbeat (ping) every 25 seconds
-      const pingInterval = setInterval(() => {
-        res.write(`:\n\n`);
-      }, 25000);
-
-      req.on("close", () => {
-        clearInterval(pingInterval);
-        sseConnections.delete(conn);
-      });
-    } catch (err) {
-      res.write(`event: error\ndata: ${JSON.stringify({ error: "Unauthorized: Invalid token" })}\n\n`);
-      return res.end();
-    }
+    req.on("close", () => {
+      clearInterval(pingInterval);
+      sseConnections.delete(conn);
+    });
   });
 
 

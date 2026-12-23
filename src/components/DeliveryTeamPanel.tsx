@@ -167,7 +167,7 @@ export default function DeliveryTeamPanel() {
           
           <button
             onClick={handleAddNewClick}
-            className="bg-[#0F9B8E] hover:bg-[#0C7C72] text-white px-4 py-2 rounded-xl flex items-center gap-2 text-xs font-bold transition-all shadow-sm"
+            className="bg-[#245B7A] hover:bg-[#1D4C66] text-white px-4 py-2 rounded-xl flex items-center gap-2 text-xs font-bold transition-all shadow-sm"
           >
             <Plus className="h-4 w-4" /> Register Fleet Officer
           </button>
@@ -191,7 +191,7 @@ export default function DeliveryTeamPanel() {
       {/* Main Panel Content Area */}
       {loading ? (
         <div className="py-20 text-center space-y-2">
-          <Loader2 className="h-8 w-8 animate-spin text-[#0F9B8E] mx-auto" />
+          <Loader2 className="h-8 w-8 animate-spin text-[#245B7A] mx-auto" />
           <p className="text-xs text-gray-400 font-mono">Querying live dispatch roster...</p>
         </div>
       ) : (
@@ -211,7 +211,7 @@ export default function DeliveryTeamPanel() {
                       </div>
                       <div>
                         <h3 className="font-serif text-base font-bold text-gray-900 leading-tight">{partner.name}</h3>
-                        <p className="text-[10px] text-[#D4820A] font-mono tracking-wider font-semibold uppercase mt-0.5">{partner.vehicle}</p>
+                        <p className="text-[10px] text-[#E5A63B] font-mono tracking-wider font-semibold uppercase mt-0.5">{partner.vehicle}</p>
                       </div>
                     </div>
 
@@ -277,7 +277,7 @@ export default function DeliveryTeamPanel() {
             <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm space-y-6 animate-in fade-in slide-in-from-right duration-200">
               <div className="flex justify-between items-center pb-3 border-b">
                 <h3 className="font-serif text-base font-bold text-gray-900 flex items-center gap-2">
-                  <Bike className="h-5 w-5 text-[#0F9B8E]" />
+                  <Bike className="h-5 w-5 text-[#245B7A]" />
                   {isAddingNew ? "Register New Courier Officer" : "Change Courier Officer Details"}
                 </h3>
                 <button
@@ -300,7 +300,7 @@ export default function DeliveryTeamPanel() {
                     disabled={!isAddingNew} // Primary key/unique identifier on update path
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Satish Chandra"
-                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#0F9B8E] outline-none disabled:bg-gray-100 disabled:text-gray-500"
+                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#245B7A] outline-none disabled:bg-gray-100 disabled:text-gray-500"
                   />
                   {!isAddingNew && (
                     <p className="text-[9px] text-gray-400 font-mono">Registered officer identities cannot be renamed. To rename, register a new profile.</p>
@@ -316,7 +316,7 @@ export default function DeliveryTeamPanel() {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="e.g. +91 94440 98765"
-                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#0F9B8E] outline-none"
+                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#245B7A] outline-none"
                   />
                   <p className="text-[9px] text-gray-400 leading-normal">Enter the active phone number. Customers can dial this number directly with one tap.</p>
                 </div>
@@ -330,7 +330,7 @@ export default function DeliveryTeamPanel() {
                     value={vehicle}
                     onChange={(e) => setVehicle(e.target.value)}
                     placeholder="e.g. Ather 450X (TS-09-EV-9988)"
-                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#0F9B8E] outline-none"
+                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#245B7A] outline-none"
                   />
                 </div>
 
@@ -342,7 +342,7 @@ export default function DeliveryTeamPanel() {
                     value={zone}
                     onChange={(e) => setZone(e.target.value)}
                     placeholder="e.g. Kukatpally & West Hyd"
-                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#0F9B8E] outline-none"
+                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#245B7A] outline-none"
                   />
                 </div>
 
@@ -352,7 +352,7 @@ export default function DeliveryTeamPanel() {
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
-                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#0F9B8E] outline-none bg-white font-sans"
+                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#245B7A] outline-none bg-white font-sans"
                   >
                     <option value="Active / On Duty">Active / On Duty</option>
                     <option value="On Standby">On Standby</option>
@@ -370,7 +370,7 @@ export default function DeliveryTeamPanel() {
                     value={avatar}
                     onChange={(e) => setAvatar(e.target.value)}
                     placeholder="e.g. SC"
-                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#0F9B8E] outline-none font-mono"
+                    className="w-full px-3 py-2 border rounded-lg text-xs focus:ring-1 focus:ring-[#245B7A] outline-none font-mono"
                   />
                 </div>
 
@@ -378,7 +378,7 @@ export default function DeliveryTeamPanel() {
                   <button
                     type="submit"
                     disabled={saving}
-                    className="flex-grow bg-[#0F9B8E] hover:bg-[#0C7C72] text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="flex-grow bg-[#245B7A] hover:bg-[#1D4C66] text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     {saving ? (
                       <>

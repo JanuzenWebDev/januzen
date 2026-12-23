@@ -140,12 +140,26 @@ export async function unsubscribeFromPush(): Promise<boolean> {
   }
 }
 
+const PUSH_VERIFY_COOLDOWN_MS = 15 * 60 * 1000;
+
+function shouldRunPushCheck(key: string): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(key) || "0");
+    if (last && Date.now() - last < PUSH_VERIFY_COOLDOWN_MS) return false;
+    sessionStorage.setItem(key, String(Date.now()));
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Automatically check subscription state and refresh if expired or rotated
  */
 export async function checkAndRefreshSubscription(currentUser?: any): Promise<void> {
   if (!isPushSupported()) return;
   if (Notification.permission !== "granted") return;
+  if (!shouldRunPushCheck("januzen_push_refresh_at")) return;
 
   try {
     const userId = currentUser?.id || (typeof currentUser === "string" ? currentUser : undefined);
@@ -157,10 +171,11 @@ export async function checkAndRefreshSubscription(currentUser?: any): Promise<vo
 }
 
 /**
- * Verify subscription is still valid on backend on every app boot
+ * Verify subscription is still valid on backend (throttled per session)
  */
 export async function verifyAndRefreshSubscription(): Promise<void> {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  if (!shouldRunPushCheck("januzen_push_verify_at")) return;
 
   try {
     const registration = await navigator.serviceWorker.ready;
@@ -175,6 +190,8 @@ export async function verifyAndRefreshSubscription(): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ endpoint: subscription.endpoint })
     });
+
+    if (res.status === 429) return;
 
     if (res.status === 404 || res.status === 410) {
       // Backend says this subscription is dead — unsubscribe locally

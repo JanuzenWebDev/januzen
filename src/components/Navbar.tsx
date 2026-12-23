@@ -1,12 +1,31 @@
 import React from "react";
 import { useClickOutside } from "../hooks/useClickOutside";
-import { gsap } from "gsap";
 import { safeLocalStorage as localStorage, safeSessionStorage as sessionStorage } from "../utils/storage";
-import { ShoppingBag, User, LogOut, ShieldAlert, Activity, BookOpen, Menu, X, Settings, Palette, Bell, Download, Smartphone, ChevronDown, Search, MapPin } from "lucide-react";
+import {
+  ShoppingBag,
+  User,
+  LogOut,
+  Heart,
+  Menu,
+  X,
+  Settings,
+  Bell,
+  Download,
+  ChevronDown,
+  Search,
+  Sun,
+  Moon,
+  Truck,
+  Package,
+} from "lucide-react";
 import { User as UserType, Product } from "../types";
-import { JanuzenLogo, JaStationeryLogo, LevraLogo, ZenoraLogo } from "./Logos";
+import { JanuzenLogo, JaStationeryLogo, LevraLogo } from "./Logos";
 import { subscribeToPush } from "../lib/push";
 import { NotificationDrawer } from "./NotificationDrawer";
+import { useSeasonal } from "../config/seasonal";
+import { animateCartBump, gsap, prefersReducedMotion } from "../lib/animations";
+import { isRateLimited, markRateLimited } from "../lib/apiCache";
+import { Sparkles } from "lucide-react";
 
 interface NavbarProps {
   currentView: string;
@@ -14,15 +33,31 @@ interface NavbarProps {
   currentUser: UserType | null;
   onLogout: () => void;
   cartCount: number;
-  theme?: "light" | "dark" | "emerald" | "amber" | "device";
-  onThemeChange?: (theme: "light" | "dark" | "emerald" | "amber" | "device") => void;
+  wishlistCount?: number;
+  onWishlistClick?: () => void;
+  theme?: "light" | "dark";
+  onThemeChange?: (theme: "light" | "dark") => void;
   onCartClick?: () => void;
   onInstallApp?: () => void;
   isInstalled?: boolean;
   isInstallable?: boolean;
 }
 
-export default function Navbar({ currentView, onNavigate, currentUser, onLogout, cartCount, theme = "light", onThemeChange, onCartClick, onInstallApp, isInstalled, isInstallable }: NavbarProps) {
+export default function Navbar({
+  currentView,
+  onNavigate,
+  currentUser,
+  onLogout,
+  cartCount,
+  wishlistCount = 0,
+  onWishlistClick,
+  theme = "light",
+  onThemeChange,
+  onCartClick,
+  onInstallApp,
+  isInstalled,
+  isInstallable,
+}: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [notifications, setNotifications] = React.useState<any[]>([]);
   const [isNotifDrawerOpen, setIsNotifDrawerOpen] = React.useState(false);
@@ -34,8 +69,51 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
 
   const desktopSearchRef = React.useRef<HTMLDivElement>(null);
   const mobileSearchRef = React.useRef<HTMLDivElement>(null);
+  const mobileMenuRef = React.useRef<HTMLDivElement>(null);
+  const cartBtnRef = React.useRef<HTMLButtonElement>(null);
+  const searchDropRef = React.useRef<HTMLDivElement>(null);
+  const prevCartCountRef = React.useRef<number>(cartCount);
+  const { config: seasonal } = useSeasonal();
 
   useClickOutside([desktopSearchRef, mobileSearchRef], () => setIsSearchDropdownOpen(false));
+  useClickOutside(mobileMenuRef, () => setMobileMenuOpen(false), mobileMenuOpen);
+
+  // Tactile GSAP bump whenever cart count increases
+  React.useEffect(() => {
+    if (cartCount > prevCartCountRef.current) {
+      animateCartBump(cartBtnRef.current);
+    }
+    prevCartCountRef.current = cartCount;
+  }, [cartCount]);
+
+  // Smooth GSAP entrance for mobile menu drawer
+  React.useEffect(() => {
+    if (!mobileMenuOpen || !mobileMenuRef.current || prefersReducedMotion()) return;
+    gsap.fromTo(
+      mobileMenuRef.current,
+      { opacity: 0, y: -8 },
+      { opacity: 1, y: 0, duration: 0.24, ease: "power2.out", clearProps: "transform,opacity" }
+    );
+  }, [mobileMenuOpen]);
+
+  // Smooth GSAP entrance for search dropdown
+  React.useEffect(() => {
+    if (!isSearchDropdownOpen || !searchDropRef.current || prefersReducedMotion()) return;
+    gsap.fromTo(
+      searchDropRef.current,
+      { opacity: 0, y: -6 },
+      { opacity: 1, y: 0, duration: 0.2, ease: "power2.out", clearProps: "transform,opacity" }
+    );
+  }, [isSearchDropdownOpen]);
+
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [mobileMenuOpen]);
 
   // Live Autocomplete Debounced Fetcher
   React.useEffect(() => {
@@ -59,28 +137,7 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
         const res = await fetch(`/api/products?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
-          let items: Product[] = data.products || [];
-
-          // If exact search yields few results (< 3), fetch nearest products from division/all to display similar recommendations
-          if (items.length < 3) {
-            const fallbackParams = new URLSearchParams();
-            if (searchCategory !== "all") {
-              fallbackParams.append("shop", searchCategory);
-            }
-            fallbackParams.append("limit", "6");
-            const fallbackRes = await fetch(`/api/products?${fallbackParams.toString()}`);
-            if (fallbackRes.ok) {
-              const fallbackData = await fallbackRes.json();
-              const fallbacks: Product[] = fallbackData.products || [];
-              const existingIds = new Set(items.map((i) => i.id));
-              for (const fb of fallbacks) {
-                if (!existingIds.has(fb.id) && items.length < 6) {
-                  items.push(fb);
-                }
-              }
-            }
-          }
-
+          const items: Product[] = data.products || [];
           setSearchResults(items);
           setIsSearchDropdownOpen(true);
         }
@@ -99,10 +156,10 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
     setIsSearchDropdownOpen(false);
+    setMobileMenuOpen(false);
 
     let targetView = searchCategory;
     if (searchCategory === "all") {
-      // Intelligently redirect to division of top matched product if available
       if (searchResults.length > 0 && searchResults[0].shop) {
         targetView = searchResults[0].shop;
       } else if (["stationery", "levra"].includes(currentView)) {
@@ -117,118 +174,11 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
 
   const handleSelectSuggestedProduct = (product: Product) => {
     setIsSearchDropdownOpen(false);
+    setMobileMenuOpen(false);
     onNavigate("product-detail", { productId: product.id });
   };
 
-  const renderSearchDropdown = () => {
-    if (!isSearchDropdownOpen || !searchQuery.trim()) return null;
-
-    return (
-      <div className="absolute left-0 right-0 top-full mt-1.5 bg-[#0A1626] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden z-[100] text-white backdrop-blur-2xl animate-in fade-in slide-in-from-top-2 duration-200">
-        {/* Dropdown Header */}
-        <div className="px-3.5 py-2 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between text-[11px] font-mono font-semibold text-slate-400 select-none">
-          <div className="flex items-center gap-1.5 truncate">
-            <Search className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="truncate">
-              {searchCategory === "all" ? "Matching & Nearest Products" : `Searching in ${
-                searchCategory === "stationery" ? "JA Stationery" : "Levra Essentials"
-              }`}
-            </span>
-          </div>
-          {isSearching && (
-            <span className="flex items-center gap-1.5 text-[10px] text-amber-400 animate-pulse shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-              Finding matches...
-            </span>
-          )}
-        </div>
-
-        {/* Product Suggestions List */}
-        <div className="max-h-80 overflow-y-auto divide-y divide-slate-800/60 custom-scrollbar">
-          {searchResults.length > 0 ? (
-            searchResults.map((product) => {
-              const isStat = product.shop === "stationery";
-              const shopName = isStat ? "JA Stationery" : "Levra Essentials";
-              const shopBadgeClass = isStat
-                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
-
-              return (
-                <button
-                  key={product.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleSelectSuggestedProduct(product)}
-                  className="w-full text-left p-2.5 flex items-center gap-3 hover:bg-slate-800/90 transition-all cursor-pointer group"
-                >
-                  <div className="w-11 h-11 rounded-lg bg-slate-800 border border-slate-700 overflow-hidden shrink-0 flex items-center justify-center p-0.5">
-                    <img
-                      src={product.image}
-                      alt={product.name}
-                      className="w-full h-full object-cover rounded group-hover:scale-105 transition-transform duration-200"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=300&auto=format&fit=crop&q=80";
-                      }}
-                    />
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <span className={`text-[9px] font-mono font-bold px-1.5 py-0.25 rounded border ${shopBadgeClass}`}>
-                        {shopName}
-                      </span>
-                      {product.stock > 0 ? (
-                        <span className="text-[9px] text-emerald-400 font-medium">In Stock</span>
-                      ) : (
-                        <span className="text-[9px] text-rose-400 font-medium">Out of Stock</span>
-                      )}
-                    </div>
-                    <h4 className="text-xs font-semibold text-slate-100 truncate group-hover:text-amber-300 transition-colors">
-                      {product.name}
-                    </h4>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      {product.description || product.category}
-                    </p>
-                  </div>
-
-                  <div className="text-right shrink-0">
-                    <span className="text-xs font-bold font-mono text-amber-400">
-                      ₹{product.price}
-                    </span>
-                    <span className="block text-[9px] text-slate-400 group-hover:text-amber-300 transition-colors">
-                      View item →
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          ) : (
-            !isSearching && (
-              <div className="p-4 text-center text-xs text-slate-400">
-                <p className="font-semibold text-slate-300">No exact product matches found for "{searchQuery}"</p>
-                <p className="text-[11px] text-slate-500 mt-1">Press Enter to view nearest possible products in store</p>
-              </div>
-            )
-          )}
-        </div>
-
-        {/* Dropdown Footer */}
-        <div className="p-2 bg-slate-900 border-t border-slate-800 text-center">
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => handleSearchSubmit()}
-            className="w-full py-2 px-3 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>Press Enter to view all results for "{searchQuery}"</span>
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  // Notification Permission states for native push alerts
+  // Notification permission state
   const [notifPermission, setNotifPermission] = React.useState(() => {
     if (typeof window === "undefined" || !("Notification" in window)) return "denied";
     return Notification.permission;
@@ -245,8 +195,7 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
       setNotifPermission(permission);
       setShowPermissionBanner(false);
       if (permission === "granted") {
-        (window as any).showToast?.("Push notifications enabled successfully! 🔔", "success");
-        // Also subscribe client immediately to web push server
+        (window as any).showToast?.("Push notifications enabled.", "success");
         subscribeToPush(currentUser?.id || undefined).catch((e) => {
           console.error("[PUSH] Subscription failed in permission handler:", e);
         });
@@ -261,86 +210,25 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
     setShowPermissionBanner(false);
   };
 
-  const cartIconRef = React.useRef<HTMLButtonElement>(null);
-  const cartIconRefMobile = React.useRef<HTMLButtonElement>(null);
-  const mobileMenuRef = React.useRef<HTMLElement>(null);
+  const currentUserId = currentUser?.id || null;
 
-  useClickOutside(mobileMenuRef, () => setMobileMenuOpen(false), mobileMenuOpen);
+  const lastNotifFetchRef = React.useRef<number>(0);
 
-  React.useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileMenuOpen(false);
-    };
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, [mobileMenuOpen]);
-
-  // Cart Icon GSAP hover effects (elite-themed)
-  const handleCartMouseEnter = (isMobile: boolean) => {
-    const targetRef = isMobile ? cartIconRefMobile : cartIconRef;
-    if (targetRef.current) {
-      gsap.to(targetRef.current, {
-        scale: 1.15,
-        rotate: -8,
-        duration: 0.3,
-        ease: "back.out(1.7)"
-      });
-      const icon = targetRef.current.querySelector("svg");
-      if (icon) {
-        gsap.to(icon, {
-          color: "#3FE9D9",
-          duration: 0.2
-        });
-      }
-    }
-  };
-
-  const handleCartMouseLeave = (isMobile: boolean) => {
-    const targetRef = isMobile ? cartIconRefMobile : cartIconRef;
-    if (targetRef.current) {
-      gsap.to(targetRef.current, {
-        scale: 1,
-        rotate: 0,
-        duration: 0.3,
-        ease: "power2.out"
-      });
-      const icon = targetRef.current.querySelector("svg");
-      if (icon) {
-        gsap.to(icon, {
-          color: "currentColor",
-          duration: 0.2
-        });
-      }
-    }
-  };
-
-  // Bounce and elastic effect when items increment
-  React.useEffect(() => {
-    if (cartCount > 0) {
-      if (cartIconRef.current) {
-        gsap.fromTo(cartIconRef.current,
-          { scale: 0.8, rotate: -15 },
-          { scale: 1.25, rotate: 0, duration: 0.45, ease: "elastic.out(1.1, 0.45)", clearProps: "scale,rotate" }
-        );
-      }
-      if (cartIconRefMobile.current) {
-        gsap.fromTo(cartIconRefMobile.current,
-          { scale: 0.8, rotate: -15 },
-          { scale: 1.25, rotate: 0, duration: 0.45, ease: "elastic.out(1.1, 0.45)", clearProps: "scale,rotate" }
-        );
-      }
-    }
-  }, [cartCount]);
-
-  const fetchNotifications = React.useCallback(async () => {
-    if (!currentUser) return;
+  const fetchNotifications = React.useCallback(async (force = false) => {
+    if (!currentUserId || isRateLimited()) return;
+    const now = Date.now();
+    if (!force && now - lastNotifFetchRef.current < 30_000) return;
     const jwtToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
     if (!jwtToken) return;
+    lastNotifFetchRef.current = now;
     try {
       const res = await fetch("/api/notifications", {
-        headers: { "Authorization": `Bearer ${jwtToken}` }
+        headers: { Authorization: `Bearer ${jwtToken}` },
       });
+      if (res.status === 429) {
+        markRateLimited(60_000);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         setNotifications(data.notifications || []);
@@ -348,93 +236,69 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
     } catch (e) {
       console.error("Failed to load user notifications:", e);
     }
-  }, [currentUser]);
+  }, [currentUserId]);
 
   React.useEffect(() => {
     fetchNotifications();
-
-    if (!currentUser) return;
+    if (!currentUserId || isRateLimited()) return;
 
     const jwtToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
     if (!jwtToken) return;
 
-    // Use absolute or relative URL for real-time alert stream
-    const streamUrl = `/api/updates/stream?token=${encodeURIComponent(jwtToken)}`;
+    let closed = false;
+    let eventSource: EventSource | null = null;
+    // Slight delay avoids opening/aborting SSE during StrictMode double-mount
+    const connectTimer = window.setTimeout(() => {
+      if (closed || isRateLimited()) return;
+      const streamUrl = `/api/updates/stream?token=${encodeURIComponent(jwtToken)}`;
+      eventSource = new EventSource(streamUrl);
 
-    const eventSource = new EventSource(streamUrl);
+      eventSource.addEventListener("error", () => {
+        // Immediately close so the browser does not hammer a rate-limited/rejected SSE endpoint
+        eventSource?.close();
+        eventSource = null;
+      });
 
-    eventSource.addEventListener("connected", (event) => {
-      // Connected to SSE stream
-    });
-
-    eventSource.addEventListener("notification", (event) => {
-      try {
-        const notif = JSON.parse(event.data);
-
-        // Prepend new notification in real-time
-        setNotifications((prev) => {
-          if (prev.some((n) => n.id === notif.id)) return prev;
-          return [notif, ...prev];
-        });
-
-        // Trigger native browser notification
-        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-          const title = notif.title.startsWith("JANUZEN") ? notif.title : `JANUZEN | ${notif.title}`;
-          const options = {
-            body: notif.content,
-            icon: "/logo.png",
-            badge: "/logo.png",
-            tag: notif.id,
-            requireInteraction: true // Keep the notification visible for important details like OTPs
-          };
-
-          if (navigator.serviceWorker && navigator.serviceWorker.ready) {
-            navigator.serviceWorker.ready.then((reg) => {
-              reg.showNotification(title, options);
-            }).catch(() => {
-              new Notification(title, options);
-            });
-          } else {
-            new Notification(title, options);
-          }
-        }
-
-        // Trigger in-app toast
-        (window as any).showToast?.(`🔔 ${notif.title}: ${notif.content}`, "info");
-
-        // Synthesize double-chime high pitch frequencies (Web Audio API)
+      eventSource.addEventListener("notification", (event) => {
         try {
-          const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
+          const notif = JSON.parse(event.data);
+          setNotifications((prev) => {
+            if (prev.some((n) => n.id === notif.id)) return prev;
+            return [notif, ...prev];
+          });
 
-          osc.type = "sine";
-          osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
-          gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-          osc.start();
+          if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+            const title = notif.title.startsWith("JANUZEN") ? notif.title : `JANUZEN | ${notif.title}`;
+            const options = {
+              body: notif.content,
+              icon: "/logo.png",
+              badge: "/logo.png",
+              tag: notif.id,
+              requireInteraction: true,
+            };
 
-          osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.12); // A5
-          gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.4);
-          osc.stop(audioCtx.currentTime + 0.4);
-        } catch (soundErr) {
-          // Silent fallback if audio context blocked/unsupported
+            if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+              navigator.serviceWorker.ready
+                .then((reg) => reg.showNotification(title, options))
+                .catch(() => new Notification(title, options));
+            } else {
+              new Notification(title, options);
+            }
+          }
+
+          (window as any).showToast?.(`${notif.title}: ${notif.content}`, "info");
+        } catch (err) {
+          console.error("Error processing real-time notification payload:", err);
         }
-      } catch (err) {
-        console.error("Error processing real-time notification payload:", err);
-      }
-    });
+      });
+    }, 600);
 
-    eventSource.addEventListener("error", (event) => {
-      // Stream reconnecting
-    });
-
-    // Clean up EventSource on unmount/re-login
     return () => {
-      eventSource.close();
+      closed = true;
+      window.clearTimeout(connectTimer);
+      eventSource?.close();
     };
-  }, [currentUser, fetchNotifications]);
+  }, [currentUserId, fetchNotifications]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
@@ -449,11 +313,11 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
         unread.map((n) =>
           fetch(`/api/notifications/${n.id}/read`, {
             method: "PUT",
-            headers: { "Authorization": `Bearer ${jwtToken}` }
+            headers: { Authorization: `Bearer ${jwtToken}` },
           })
         )
       );
-      (window as any).showToast?.("All notifications marked as read! ✔️", "success");
+      (window as any).showToast?.("All notifications marked as read.", "success");
     } catch (e) {
       console.error("Error marking all read:", e);
     }
@@ -465,7 +329,7 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
     try {
       const res = await fetch(`/api/notifications/${notifId}/read`, {
         method: "PUT",
-        headers: { "Authorization": `Bearer ${jwtToken}` }
+        headers: { Authorization: `Bearer ${jwtToken}` },
       });
       if (res.ok) {
         setNotifications((prev) =>
@@ -477,684 +341,623 @@ export default function Navbar({ currentView, onNavigate, currentUser, onLogout,
     }
   };
 
-  const navItems = [
+  const toggleTheme = () => {
+    onThemeChange?.(theme === "dark" ? "light" : "dark");
+  };
+
+  const renderSearchDropdown = () => {
+    if (!isSearchDropdownOpen || !searchQuery.trim()) return null;
+
+    return (
+      <div
+        ref={searchDropRef}
+        className="absolute left-0 right-0 top-full z-[100] mt-2 overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
+      >
+        <div className="flex items-center justify-between border-b border-line bg-canvas px-4 py-2 text-xs font-medium text-muted">
+          <span className="truncate">
+            {searchCategory === "all"
+              ? `Results for "${searchQuery.trim()}"`
+              : `${searchCategory === "stationery" ? "JA Stationery" : "Levra Essentials"} results`}
+          </span>
+          {isSearching && <span className="shrink-0 text-primary">Searching…</span>}
+        </div>
+
+        <div className="max-h-80 overflow-y-auto divide-y divide-line">
+          {searchResults.length > 0 ? (
+            searchResults.map((product) => {
+              const isStat = product.shop === "stationery";
+              const shopName = isStat ? "JA Stationery" : "Levra Essentials";
+              const displayPrice =
+                typeof product.discountPrice === "number" &&
+                product.discountPrice > 0 &&
+                product.discountPrice < product.price
+                  ? product.discountPrice
+                  : product.price;
+
+              return (
+                <button
+                  key={product.id}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleSelectSuggestedProduct(product)}
+                  className="flex w-full cursor-pointer items-center gap-3 p-3 text-left transition-colors hover:bg-canvas"
+                >
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-muted">
+                    {product.image ? (
+                      <img
+                        src={product.image}
+                        alt={product.name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Package className="h-5 w-5 text-muted" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-muted">{shopName}</p>
+                    <h4 className="truncate text-sm font-semibold text-ink">{product.name}</h4>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <span className="block font-display text-sm font-bold text-ink tabular-nums">
+                      ₹{displayPrice.toLocaleString("en-IN")}
+                    </span>
+                    <span
+                      className={`text-[11px] font-medium ${
+                        product.stock > 0 ? "text-success" : "text-sale"
+                      }`}
+                    >
+                      {product.stock > 0 ? "In stock" : "Sold out"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          ) : (
+            !isSearching && (
+              <div className="p-5 text-center text-sm text-muted">
+                No matching products found for "{searchQuery.trim()}".
+              </div>
+            )
+          )}
+        </div>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => handleSearchSubmit()}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 border-t border-line bg-canvas px-4 py-2.5 text-xs font-semibold text-primary transition-colors hover:bg-primary-soft"
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span>View all results for "{searchQuery.trim()}"</span>
+        </button>
+      </div>
+    );
+  };
+
+  const navLinks = [
     { label: "Home", view: "home" },
     { label: "JA Stationery", view: "stationery" },
-    { label: "Levra", view: "levra" },
+    { label: "Levra Essentials", view: "levra" },
     { label: "About", view: "about" },
     { label: "Contact", view: "contact" },
-    ...(currentUser?.role === "admin" ? [{ label: "Delivery Portal", view: "delivery" }] : []),
   ];
 
   return (
     <>
       {currentUser && showPermissionBanner && (
-        <div className="bg-gradient-to-r from-teal-800 via-[#0F9B8E] to-emerald-800 text-white py-2.5 px-4 text-center relative z-50 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 animate-in slide-in-from-top duration-300">
-          <div className="flex items-center gap-2 text-[11px] sm:text-xs font-sans font-medium">
-            <span className="animate-pulse">🔔</span>
-            <span>Enable real-time push alerts on this device to instantly receive your order status updates, OTP verifications, and announcements!</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-b border-line bg-primary-soft px-4 py-2 text-center text-xs text-ink">
+          <span className="font-medium">
+            Turn on order notifications for instant dispatch updates and delivery OTPs.
+          </span>
+          <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleRequestPermission}
-              className="bg-white text-[#0F9B8E] hover:bg-teal-50 px-3 py-0.5 sm:py-1 rounded text-[10px] font-bold tracking-wider uppercase shadow transition-all cursor-pointer font-sans"
+              className="cursor-pointer rounded-md bg-primary px-3 py-1 text-[11px] font-semibold text-primary-fg hover:bg-primary-hover"
             >
-              Enable
+              Enable alerts
             </button>
             <button
+              type="button"
               onClick={handleDismissBanner}
-              className="bg-teal-900/40 hover:bg-teal-900/60 border border-teal-500/30 text-white px-2.5 py-0.5 sm:py-1 rounded text-[10px] font-medium transition-all cursor-pointer font-sans"
+              className="cursor-pointer px-2 py-1 text-[11px] font-medium text-muted hover:text-ink"
             >
-              Later
+              Not now
             </button>
           </div>
         </div>
       )}
-      <nav ref={mobileMenuRef} className="sticky top-0 z-50 bg-[#0D1B2A] text-white border-b border-[#1E293B] shadow-lg">
-        {/* Row 1: Primary Enterprise Header Bar */}
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-4 lg:px-6">
-          <div className="flex items-center justify-between h-16 gap-2 sm:gap-4 lg:gap-6">
-            
-            {/* 1. Left Section: Brand Logo & Location Pill */}
-            <div className="flex items-center gap-2 xl:gap-4 shrink-0">
-              {/* Logo Brand */}
-              <div
-                className="flex items-center gap-2 cursor-pointer shrink-0 group"
-                onClick={() => { onNavigate("home"); setMobileMenuOpen(false); }}
-              >
-                <JanuzenLogo size={36} className="group-hover:rotate-6 transition-transform" />
-                <div className="flex flex-col">
-                  <span className="font-serif text-base sm:text-lg font-bold tracking-widest text-white leading-tight">JANUZEN</span>
-                  <span className="block text-[8px] uppercase tracking-[#0.2em] text-amber-400/90 font-mono">Global LLP</span>
-                </div>
+
+      <header className="sticky top-0 z-40 w-full backdrop-blur-md header-surface">
+        {/* Main Header Row */}
+        <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-6 lg:px-8">
+          {/* Left: Mobile menu button + Brand Logo */}
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line/80 bg-surface/60 text-ink transition-colors hover:bg-surface-muted lg:hidden"
+              aria-label="Toggle navigation menu"
+            >
+              {mobileMenuOpen ? <X className="h-[18px] w-[18px]" /> : <Menu className="h-[18px] w-[18px]" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("home")}
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 sm:gap-2.5 text-left"
+            >
+              <div className="flex h-7 w-7 sm:h-9 sm:w-9 shrink-0 items-center justify-center overflow-hidden rounded-md">
+                <JanuzenLogo size="100%" className="h-full w-full rounded-md" />
               </div>
+              <span className="flex items-center gap-1 font-display text-[11px] min-[400px]:text-[12px] sm:text-[14.5px] lg:text-[15.5px] font-extrabold tracking-tight text-ink leading-[1.08] sm:leading-none whitespace-normal sm:whitespace-nowrap">
+                <span>Januzen Enterprises LLP</span>
+                {seasonal.christmasMode && seasonal.festiveDecorationsEnabled && (
+                  <Sparkles className="hidden sm:inline h-3.5 w-3.5 shrink-0 text-xmas-gold-deep" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+          </div>
 
-              {/* Delivery Location Pill (Desktop) */}
-              <button
-                type="button"
-                onClick={() => onNavigate(currentUser ? "profile" : "login")}
-                className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-slate-800/80 transition-colors border border-transparent hover:border-slate-700/60 cursor-pointer text-left shrink-0"
-                title="Deliver Location Parameters"
-              >
-                <MapPin className="h-4 w-4 text-amber-400 shrink-0" />
-                <div className="flex flex-col leading-tight">
-                  <span className="text-[10px] text-gray-400 font-sans">
-                    Deliver to {currentUser?.name ? currentUser.name.split(" ")[0] : "Guest"}
-                  </span>
-                  <span className="text-xs font-bold text-white font-mono tracking-tight">
-                    Secunderabad 500011
-                  </span>
-                </div>
-              </button>
-            </div>
-
-            {/* 2. Middle Section: Search Bar (Desktop / Tablet) */}
-            <div ref={desktopSearchRef} className="hidden md:block relative flex-1 max-w-2xl lg:max-w-3xl">
-              <form
-                onSubmit={handleSearchSubmit}
-                className="flex items-center bg-white rounded-lg shadow-inner overflow-hidden border border-slate-300 focus-within:ring-2 focus-within:ring-amber-500 transition-all"
-              >
-                {/* Division Selector */}
+          {/* Center: Search Bar with Category Selector (Desktop) */}
+          <div ref={desktopSearchRef} className="relative hidden flex-1 max-w-xl md:block">
+            <form
+              onSubmit={handleSearchSubmit}
+              className="flex h-10 w-full items-center overflow-hidden rounded-lg border border-line bg-canvas transition-colors focus-within:border-primary focus-within:bg-surface focus-within:ring-2 focus-within:ring-primary/15"
+            >
+              <div className="relative shrink-0 border-r border-line">
                 <select
+                  aria-label="Search division"
                   value={searchCategory}
                   onChange={(e) => setSearchCategory(e.target.value)}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold px-2.5 py-2.5 border-r border-slate-300 outline-none cursor-pointer transition-colors font-sans"
+                  className="h-10 cursor-pointer appearance-none bg-transparent pl-3 pr-7 text-xs font-medium text-ink focus:outline-none"
                 >
-                  <option value="all">All Divisions</option>
+                  <option value="all">All</option>
                   <option value="stationery">JA Stationery</option>
                   <option value="levra">Levra Essentials</option>
                 </select>
-
-                {/* Input */}
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onFocus={() => {
-                    if (searchQuery.trim().length > 0) setIsSearchDropdownOpen(true);
-                  }}
-                  placeholder="Search executive stationery, luxury diaries, household essentials..."
-                  className="flex-1 px-3 py-2 text-xs text-slate-900 bg-white placeholder:text-slate-400 outline-none font-medium"
-                />
-
-                {/* Submit button */}
-                <button
-                  type="submit"
-                  className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-4 py-2.5 flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                  title="Search Store Catalog"
-                >
-                  <Search className="h-4 w-4 stroke-[2.5]" />
-                </button>
-              </form>
-
-              {renderSearchDropdown()}
-            </div>
-
-            {/* 3. Right Section: Account, Orders & Cart */}
-            <div className="hidden lg:flex items-center shrink-0 space-x-2 xl:space-x-4">
-              
-              {/* Account & Profile */}
-              {currentUser ? (
-                <button
-                  onClick={() => onNavigate("profile")}
-                  className="flex flex-col text-left px-2 py-1 rounded-md hover:bg-slate-800/80 transition-colors cursor-pointer group"
-                >
-                  <span className="text-[10px] text-gray-400 leading-tight">
-                    Hello, {currentUser.name.split(" ")[0]}
-                  </span>
-                  <div className="flex items-center gap-0.5 text-xs font-bold text-white group-hover:text-amber-400 transition-colors">
-                    <span>Account & Profile</span>
-                    <ChevronDown className="h-3 w-3 text-gray-400 group-hover:text-amber-400" />
-                  </div>
-                </button>
-              ) : (
-                <button
-                  onClick={() => onNavigate("login")}
-                  className="flex flex-col text-left px-2 py-1 rounded-md hover:bg-slate-800/80 transition-colors cursor-pointer group"
-                >
-                  <span className="text-[10px] text-gray-400 leading-tight">Hello, sign in</span>
-                  <div className="flex items-center gap-0.5 text-xs font-bold text-white group-hover:text-amber-400 transition-colors">
-                    <span>Account & Access</span>
-                    <ChevronDown className="h-3 w-3 text-gray-400 group-hover:text-amber-400" />
-                  </div>
-                </button>
-              )}
-
-              {/* Returns & Orders */}
-              <button
-                onClick={() => onNavigate(currentUser ? "orders" : "login")}
-                className="flex flex-col text-left px-2 py-1 rounded-md hover:bg-slate-800/80 transition-colors cursor-pointer group"
-              >
-                <span className="text-[10px] text-gray-400 leading-tight">Returns</span>
-                <span className="text-xs font-bold text-white group-hover:text-amber-400 transition-colors">
-                  & Orders
-                </span>
-              </button>
-
-              {/* Notifications Alert Bell */}
-              {currentUser && (
-                <button
-                  type="button"
-                  onClick={() => setIsNotifDrawerOpen(true)}
-                  className="relative p-2 text-gray-300 hover:text-white rounded-lg hover:bg-slate-800/80 transition-colors cursor-pointer"
-                  title="Notifications Alert Panel"
-                >
-                  <Bell className="h-5 w-5" />
-                  {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 inline-flex items-center justify-center h-4 w-4 text-[9px] font-bold text-white bg-rose-500 rounded-full">
-                      {unreadCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {/* Cart Widget */}
-              <button
-                ref={cartIconRef}
-                onClick={() => {
-                  if (onCartClick) onCartClick();
-                  else onNavigate("cart");
-                }}
-                onMouseEnter={() => handleCartMouseEnter(false)}
-                onMouseLeave={() => handleCartMouseLeave(false)}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-teal-950/60 hover:bg-teal-900/80 border border-teal-500/30 text-white transition-all cursor-pointer group"
-                title="Shopping Cart"
-              >
-                <div className="relative">
-                  <ShoppingBag className="h-5 w-5 text-teal-400 group-hover:text-amber-400 transition-colors" />
-                  {cartCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2 inline-flex items-center justify-center px-1.5 py-0.25 text-[10px] font-extrabold text-slate-950 bg-amber-400 rounded-full shadow-md">
-                      {cartCount}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs font-bold tracking-wide">Cart</span>
-              </button>
-
-              {/* Theme Dropdown */}
-              <div className="relative group">
-                <button 
-                  className="flex items-center gap-1 bg-[#1E293B] hover:bg-slate-700 text-white rounded-lg font-mono font-bold transition-all border border-slate-700 cursor-pointer px-2 py-1.5 text-xs"
-                  title="Switch Januzen Theme"
-                >
-                  <Palette className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  <span className="capitalize text-teal-300 font-bold">{theme}</span>
-                </button>
-                <div className="absolute right-0 top-full pt-1.5 w-44 opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto transition-all duration-200 z-50">
-                  <div className="bg-[#0D1B2A] border border-[#1e293b] rounded-xl shadow-2xl py-1">
-                    <div className="px-3 py-1 text-[9px] font-mono tracking-widest text-gray-400 uppercase border-b border-gray-800 mb-1">
-                      Workspace Theme
-                    </div>
-                    <button
-                      onClick={() => onThemeChange?.("light")}
-                      className={`w-full text-left px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-[#1E293B] cursor-pointer transition-colors ${theme === "light" ? "text-amber-400 bg-slate-800" : "text-gray-300"}`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
-                      Light Workspace
-                    </button>
-                    <button
-                      onClick={() => onThemeChange?.("dark")}
-                      className={`w-full text-left px-3 py-2 text-xs font-medium flex items-center gap-2 hover:bg-[#1E293B] cursor-pointer transition-colors ${theme === "dark" ? "text-amber-400 bg-slate-800" : "text-gray-300"}`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-slate-900 border border-slate-600"></span>
-                      Dark Obsidian
-                    </button>
-                  </div>
-                </div>
+                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
               </div>
 
-              {/* Logout Button if logged in */}
-              {currentUser && (
-                <button
-                  onClick={onLogout}
-                  className="p-1.5 text-gray-400 hover:text-red-400 transition-colors rounded hover:bg-red-500/10 cursor-pointer shrink-0"
-                  title="Logout Session"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Mobile Header Controls */}
-            <div className="lg:hidden flex items-center gap-2">
-              {/* Mobile Cart */}
-              <button
-                ref={cartIconRefMobile}
-                onClick={() => {
-                  if (onCartClick) onCartClick();
-                  else onNavigate("cart");
-                }}
-                className="relative p-2 text-gray-300 hover:text-white cursor-pointer"
-              >
-                <ShoppingBag className="h-5 w-5 text-teal-400" />
-                {cartCount > 0 && (
-                  <span className="absolute top-0 right-0 inline-flex items-center justify-center px-1.5 py-0.25 text-[9px] font-extrabold text-slate-950 bg-amber-400 rounded-full shadow-md">
-                    {cartCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Mobile Notification Bell */}
-              {currentUser && (
-                <button
-                  type="button"
-                  onClick={() => setIsNotifDrawerOpen(true)}
-                  className="relative p-2 text-gray-300 hover:text-white cursor-pointer"
-                >
-                  <Bell className="h-5 w-5" />
-                  {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 inline-flex items-center justify-center h-4 w-4 text-[9px] font-bold text-white bg-rose-500 rounded-full">
-                      {unreadCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {/* Hamburger Toggle */}
-              <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="p-2 text-gray-300 hover:text-white hover:bg-gray-800 rounded-lg"
-              >
-                {mobileMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Search Input Bar */}
-          <div ref={mobileSearchRef} className="md:hidden pb-3 pt-1 relative">
-            <form onSubmit={handleSearchSubmit} className="flex items-center bg-white rounded-lg shadow-inner overflow-hidden border border-slate-300">
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => {
-                  if (searchQuery.trim().length > 0) setIsSearchDropdownOpen(true);
+                  if (searchQuery.trim()) setIsSearchDropdownOpen(true);
                 }}
-                placeholder="Search products..."
-                className="flex-1 px-3 py-2 text-xs text-slate-900 bg-white placeholder:text-slate-400 outline-none font-medium"
+                placeholder="Search notebooks, pens, home essentials…"
+                className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm text-ink placeholder:text-muted focus:outline-none"
               />
-              <button type="submit" className="bg-amber-500 text-slate-950 font-bold px-3 py-2 flex items-center justify-center">
+
+              <button
+                type="submit"
+                aria-label="Search"
+                className="flex h-full cursor-pointer items-center justify-center bg-primary px-4 text-primary-fg transition-colors hover:bg-primary-hover"
+              >
                 <Search className="h-4 w-4" />
               </button>
             </form>
+
             {renderSearchDropdown()}
+          </div>
+
+          {/* Right: Balanced Action Icons (all 6 mobile elements fit cleanly from 320px+) */}
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-ink transition-colors hover:border-line hover:bg-surface-muted"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-accent" />
+              ) : (
+                <Moon className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] text-ink" />
+              )}
+            </button>
+
+            {/* Wishlist */}
+            <button
+              type="button"
+              onClick={() =>
+                onWishlistClick
+                  ? onWishlistClick()
+                  : onNavigate(currentUser ? "profile" : "login", currentUser ? { tab: "wishlist" } : { redirectAfter: "profile", redirectParams: { tab: "wishlist" } })
+              }
+              title="Wishlist"
+              aria-label="Wishlist"
+              className="relative flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-ink transition-colors hover:border-line hover:bg-surface-muted"
+            >
+              <Heart className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
+              {wishlistCount > 0 && (
+                <span className="absolute right-0 top-0 flex h-3.5 min-w-3.5 sm:h-4 sm:min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] sm:text-[10px] font-bold text-[#182A3A] tabular-nums">
+                  {wishlistCount}
+                </span>
+              )}
+            </button>
+
+            {/* Notifications (signed in, tablet/desktop) */}
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => setIsNotifDrawerOpen(true)}
+                title="Notifications"
+                aria-label="Notifications"
+                className="relative hidden h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-ink transition-colors hover:border-line hover:bg-surface-muted sm:flex"
+              >
+                <Bell className="h-[18px] w-[18px]" />
+                {unreadCount > 0 && (
+                  <span className="absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-sale px-1 text-[10px] font-bold text-white tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* Account / Profile */}
+            <button
+              type="button"
+              onClick={() => onNavigate(currentUser ? "profile" : "login")}
+              title={currentUser ? currentUser.name : "Sign in"}
+              aria-label={currentUser ? "Account profile" : "Sign in"}
+              className="flex h-8 w-8 sm:h-9 sm:w-auto shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-transparent sm:px-2 text-ink transition-colors hover:border-line hover:bg-surface-muted"
+            >
+              {currentUser?.image ? (
+                <img
+                  src={currentUser.image}
+                  alt={currentUser.name}
+                  referrerPolicy="no-referrer"
+                  className="h-5.5 w-5.5 sm:h-6 sm:w-6 rounded-full border border-line object-cover"
+                />
+              ) : (
+                <User className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
+              )}
+              <span className="hidden max-w-[90px] truncate text-xs font-semibold lg:inline">
+                {currentUser ? currentUser.name.split(" ")[0] : "Account"}
+              </span>
+            </button>
+
+            {/* Cart — clean compact icon+badge on mobile, labeled pill on sm+ */}
+            <button
+              ref={cartBtnRef}
+              type="button"
+              onClick={() => (onCartClick ? onCartClick() : onNavigate("cart"))}
+              aria-label={`Shopping cart with ${cartCount} items`}
+              className="relative flex h-8 w-8 sm:h-9 sm:w-auto shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary text-primary-fg sm:px-3 text-xs font-semibold transition-colors hover:bg-primary-hover whitespace-nowrap"
+            >
+              <ShoppingBag className="h-[17px] w-[17px] sm:h-4 sm:w-4 shrink-0" />
+              <span className="hidden sm:inline">Cart</span>
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-xmas-red px-1 text-[9px] font-bold text-white tabular-nums sm:static sm:h-5 sm:min-w-5 sm:bg-white/20 sm:px-1.5 sm:text-[11px] sm:text-primary-fg sm:dark:bg-black/20">
+                {cartCount}
+              </span>
+            </button>
           </div>
         </div>
 
-        {/* Row 2: Sub-Nav Category Bar */}
-        <div className="bg-[#132235] text-white border-t border-[#1E293B] shadow-inner">
-          <div className="max-w-[1600px] mx-auto px-3 sm:px-4 lg:px-6 py-1.5 flex flex-wrap items-center justify-between text-xs font-medium gap-y-1.5 gap-x-2 sm:gap-x-4">
-            <div className="flex flex-wrap items-center gap-1 sm:gap-2">
-              
-              {/* All / Divisions Dropdown */}
-              <div className="relative group shrink-0">
+        {/* Desktop Division & Secondary Navigation Bar */}
+        <nav className="hidden border-t border-line bg-surface/80 lg:block">
+          <div className="mx-auto flex h-11 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-1">
+              {navLinks.map((item) => {
+                const isActive = currentView === item.view;
+                return (
+                  <button
+                    key={item.view}
+                    type="button"
+                    onClick={() => onNavigate(item.view)}
+                    className={`relative cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? "bg-primary-soft font-semibold text-primary"
+                        : "text-muted hover:bg-surface-muted hover:text-ink"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+
+              {seasonal.christmasMode && (
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-amber-300 hover:text-white hover:bg-[#1E293B] font-bold transition-all cursor-pointer border border-amber-500/20"
+                  onClick={() => {
+                    onNavigate("home");
+                    window.setTimeout(() => {
+                      document.getElementById("christmas-special")?.scrollIntoView({ behavior: "smooth" });
+                    }, 120);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold text-xmas-red transition-colors hover:bg-xmas-red-soft whitespace-nowrap"
                 >
-                  <Menu className="h-4 w-4 text-amber-400" />
-                  <span>All Divisions</span>
-                  <ChevronDown className="h-3 w-3 text-amber-400 group-hover:rotate-180 transition-transform" />
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Holiday Picks</span>
                 </button>
+              )}
 
-                <div className="absolute left-0 top-full pt-2 w-72 opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto transition-all duration-200 z-50">
-                  <div className="bg-[#0D1B2A] border border-[#1e293b] rounded-2xl shadow-2xl p-2 space-y-1 backdrop-blur-xl">
-                    <div className="px-3 py-1 text-[9px] font-mono tracking-widest text-amber-400 uppercase border-b border-gray-800 flex items-center justify-between">
-                      <span>JANUZEN Sectors</span>
-                      <span className="text-[8px] text-gray-500">Official</span>
-                    </div>
-
-                    <button
-                      onClick={() => onNavigate("stationery")}
-                      className={`w-full text-left p-2 rounded-xl flex items-center gap-3 hover:bg-[#1E293B] transition-colors cursor-pointer ${
-                        currentView === "stationery" ? "bg-amber-950/50 border border-amber-500/30" : ""
-                      }`}
-                    >
-                      <JaStationeryLogo size={24} />
-                      <div>
-                        <div className="text-xs font-bold text-white">JA Stationery</div>
-                        <div className="text-[10px] text-gray-400">Luxury Diaries & Planners</div>
-                      </div>
-                    </button>
-
-                    <button
-                      onClick={() => onNavigate("levra")}
-                      className={`w-full text-left p-2 rounded-xl flex items-center gap-3 hover:bg-[#1E293B] transition-colors cursor-pointer ${
-                        currentView === "levra" || currentView === "zenora" ? "bg-indigo-950/50 border border-indigo-500/30" : ""
-                      }`}
-                    >
-                      <LevraLogo size={24} />
-                      <div>
-                        <div className="text-xs font-bold text-white">Levra Essentials</div>
-                        <div className="text-[10px] text-gray-400">Home & Kitchen Utilities</div>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick Navigation Links */}
-              <button
-                onClick={() => onNavigate("home")}
-                className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  currentView === "home" ? "text-amber-400 font-bold bg-[#1E293B]" : "text-gray-300 hover:text-white hover:bg-[#1E293B]/60"
-                }`}
-              >
-                Home
-              </button>
-
-              <button
-                onClick={() => onNavigate("stationery")}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  currentView === "stationery" ? "text-amber-300 font-bold bg-amber-950/60 border border-amber-500/30" : "text-gray-300 hover:text-amber-300 hover:bg-[#1E293B]/60"
-                }`}
-              >
-                <JaStationeryLogo size={16} />
-                <span>JA Stationery</span>
-              </button>
-
-              <button
-                onClick={() => onNavigate("levra")}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  currentView === "levra" || currentView === "zenora" ? "text-indigo-300 font-bold bg-indigo-950/60 border border-indigo-500/30" : "text-gray-300 hover:text-indigo-300 hover:bg-[#1E293B]/60"
-                }`}
-              >
-                <LevraLogo size={16} />
-                <span>Levra Essentials</span>
-              </button>
-
-              <button
-                onClick={() => onNavigate("about")}
-                className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  currentView === "about" ? "text-white font-bold bg-[#1E293B]" : "text-gray-300 hover:text-white hover:bg-[#1E293B]/60"
-                }`}
-              >
-                About Us
-              </button>
-
-              <button
-                onClick={() => onNavigate("contact")}
-                className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  currentView === "contact" ? "text-white font-bold bg-[#1E293B]" : "text-gray-300 hover:text-white hover:bg-[#1E293B]/60"
-                }`}
-              >
-                Contact
-              </button>
+              {currentUser && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("orders")}
+                  className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                    currentView === "orders"
+                      ? "bg-primary-soft font-semibold text-primary"
+                      : "text-muted hover:bg-surface-muted hover:text-ink"
+                  }`}
+                >
+                  My Orders
+                </button>
+              )}
 
               {currentUser?.role === "admin" && (
                 <>
                   <button
+                    type="button"
                     onClick={() => onNavigate("delivery")}
-                    className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                      currentView === "delivery" ? "text-white font-bold bg-[#1E293B]" : "text-gray-300 hover:text-white hover:bg-[#1E293B]/60"
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                      currentView === "delivery"
+                        ? "bg-primary-soft font-semibold text-primary"
+                        : "text-muted hover:bg-surface-muted hover:text-ink"
                     }`}
                   >
-                    Delivery Portal
+                    <Truck className="h-3.5 w-3.5" />
+                    <span>Delivery Hub</span>
                   </button>
-
                   <button
+                    type="button"
                     onClick={() => onNavigate("admin")}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#D4820A] text-white font-bold hover:bg-opacity-90 transition-all cursor-pointer"
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                      currentView === "admin"
+                        ? "bg-accent-soft font-semibold text-ink"
+                        : "text-muted hover:bg-surface-muted hover:text-ink"
+                    }`}
                   >
                     <Settings className="h-3.5 w-3.5" />
-                    <span>Admin Suite</span>
+                    <span>Admin</span>
                   </button>
                 </>
               )}
             </div>
 
-            {/* Corporate tag */}
-            <div className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-amber-400/90 font-bold shrink-0">
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>Authorized Enterprise Logistics</span>
-            </div>
-          </div>
-        </div>
-
-      {/* Mobile Menu Panel */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden bg-[#0D1B2A] border-t border-[#1E293B]">
-          <div className="px-3 pt-3 pb-5 space-y-3">
-            {/* Home */}
-            <button
-              onClick={() => {
-                onNavigate("home");
-                setMobileMenuOpen(false);
-              }}
-              className={`block w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold tracking-wide cursor-pointer ${
-                currentView === "home" ? "text-white bg-[#1E293B] border border-gray-700" : "text-gray-300 hover:text-white hover:bg-[#1E293B]/50"
-              }`}
-            >
-              Home Overview
-            </button>
-
-            {/* Divisions Group */}
-            <div className="bg-[#112236] p-2.5 rounded-xl border border-gray-800 space-y-1">
-              <div className="px-2 py-1 text-[10px] font-mono tracking-widest text-amber-400 uppercase font-bold flex items-center justify-between">
-                <span>JANUZEN Divisions</span>
-                <span className="text-[9px] text-gray-500">Select Sector</span>
-              </div>
-
-              {/* JA Stationery */}
-              <button
-                onClick={() => {
-                  onNavigate("stationery");
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full text-left p-2 rounded-lg flex items-center gap-3 transition-colors cursor-pointer ${
-                  currentView === "stationery" ? "bg-amber-950/60 border border-amber-500/40 text-amber-300 font-bold" : "text-gray-300 hover:bg-slate-800/80"
-                }`}
-              >
-                <div className="h-8 w-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-                  <JaStationeryLogo size={20} />
-                </div>
-                <div>
-                  <div className="text-xs font-bold">JA Stationery</div>
-                  <div className="text-[10px] text-gray-400">Luxury Diaries & Books</div>
-                </div>
-              </button>
-
-              {/* Levra Essentials */}
-              <button
-                onClick={() => {
-                  onNavigate("levra");
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full text-left p-2 rounded-lg flex items-center gap-3 transition-colors cursor-pointer ${
-                  currentView === "levra" || currentView === "zenora" ? "bg-indigo-950/60 border border-indigo-500/40 text-indigo-300 font-bold" : "text-gray-300 hover:bg-slate-800/80"
-                }`}
-              >
-                <div className="h-8 w-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center shrink-0">
-                  <LevraLogo size={20} />
-                </div>
-                <div>
-                  <div className="text-xs font-bold">Levra Essentials</div>
-                  <div className="text-[10px] text-gray-400">Home & Kitchen Supplies</div>
-                </div>
-              </button>
-            </div>
-
-            {/* About & Contact */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => {
-                  onNavigate("about");
-                  setMobileMenuOpen(false);
-                }}
-                className={`text-center py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer border ${
-                  currentView === "about" ? "text-white bg-[#1E293B] border-gray-600" : "text-gray-300 bg-slate-900/60 border-gray-800 hover:bg-[#1E293B]"
-                }`}
-              >
-                About Us
-              </button>
-              <button
-                onClick={() => {
-                  onNavigate("contact");
-                  setMobileMenuOpen(false);
-                }}
-                className={`text-center py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer border ${
-                  currentView === "contact" ? "text-white bg-[#1E293B] border-gray-600" : "text-gray-300 bg-slate-900/60 border-gray-800 hover:bg-[#1E293B]"
-                }`}
-              >
-                Contact
-              </button>
-            </div>
-
-            {/* Delivery Portal if admin */}
-            {currentUser?.role === "admin" && (
-              <button
-                onClick={() => {
-                  onNavigate("delivery");
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                  currentView === "delivery" ? "text-white bg-[#1E293B]" : "text-gray-300 hover:text-white hover:bg-[#1E293B]/50"
-                }`}
-              >
-                Delivery Portal
-              </button>
-            )}
-
-            {currentUser && currentUser.role === "admin" && (
-              <button
-                onClick={() => {
-                  onNavigate("admin");
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full text-left flex items-center gap-2 px-3 py-2 rounded bg-[#D4820A] text-white text-base font-medium cursor-pointer"
-              >
-                <Settings className="h-4 w-4" />
-                Admin Suite
-              </button>
-            )}
-
-            {currentUser && (
-              <button
-                onClick={() => {
-                  onNavigate("orders");
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full text-left flex items-center gap-2 px-3 py-2 rounded text-base font-medium cursor-pointer ${
-                  currentView === "orders" ? "text-white bg-[#1E293B]" : "text-gray-300 hover:text-white hover:bg-slate-800/40"
-                }`}
-              >
-                <ShoppingBag className="h-4 w-4" />
-                My Orders
-              </button>
-            )}
-
-            {currentUser && (
-              <div className="border-t border-gray-800 pt-3 mt-2 space-y-2">
+            <div className="flex items-center gap-4 text-xs text-muted">
+              {!isInstalled && isInstallable && onInstallApp && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setIsNotifDrawerOpen(true);
-                  }}
-                  className="w-full text-left flex items-center justify-between px-3 py-2.5 rounded-lg text-base font-medium cursor-pointer text-gray-300 hover:text-white hover:bg-slate-800/40"
+                  onClick={onInstallApp}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-primary hover:underline"
                 >
-                  <span className="flex items-center gap-2">
-                    <Bell className="h-4 w-4 text-[#0F9B8E]" />
-                    <span>Notifications</span>
-                  </span>
-                  {unreadCount > 0 ? (
-                    <span className="bg-rose-500 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
-                      {unreadCount} unread
-                    </span>
-                  ) : (
-                    <span className="text-xs text-gray-500 font-mono">All read</span>
-                  )}
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Install App</span>
                 </button>
-              </div>
-            )}
-
-            {/* Mobile theme modes */}
-            <div className="pt-4 pb-2 border-t border-gray-800 px-3 space-y-2">
-              <span className="text-[10px] font-mono tracking-widest text-gray-400 block uppercase">Thematic Theme Mode</span>
-              <div className="grid grid-cols-2 gap-2">
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate("live-tracking")}
+                className="cursor-pointer font-medium transition-colors hover:text-primary"
+              >
+                Track Order
+              </button>
+              {currentUser && (
                 <button
-                  onClick={() => { onThemeChange?.("light"); setMobileMenuOpen(false); }}
-                  className={`py-1.5 px-3 rounded text-center text-xs font-medium border h-9 flex items-center justify-center cursor-pointer ${theme === "light" ? "bg-white text-black border-white font-bold" : "text-gray-300 border-gray-700 hover:bg-gray-800"}`}
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted transition-colors hover:text-sale"
                 >
-                  ☀️ Light
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
                 </button>
-                <button
-                  onClick={() => { onThemeChange?.("dark"); setMobileMenuOpen(false); }}
-                  className={`py-1.5 px-3 rounded text-center text-xs font-medium border h-9 flex items-center justify-center cursor-pointer ${theme === "dark" ? "bg-white text-black border-white font-bold" : "text-gray-300 border-gray-700 hover:bg-gray-800"}`}
-                >
-                  🌙 Dark
-                </button>
-              </div>
+              )}
             </div>
+          </div>
+        </nav>
 
-            {currentUser ? (
-              <div className="pt-4 pb-2 border-t border-gray-800 px-3">
-                <div className="flex items-center justify-between">
+        {/* Mobile Search Bar — clean dedicated full-width row */}
+        <div ref={mobileSearchRef} className="relative border-t border-line/80 px-3 sm:px-6 py-2 md:hidden">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex h-9 w-full items-center overflow-hidden rounded-lg border border-line bg-canvas transition-colors focus-within:border-primary focus-within:bg-surface focus-within:ring-2 focus-within:ring-primary/15"
+          >
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onFocus={() => {
+                if (searchQuery.trim()) setIsSearchDropdownOpen(true);
+              }}
+              placeholder="Search stationery & home…"
+              className="h-full min-w-0 flex-1 bg-transparent px-3 text-[13px] text-ink placeholder:text-muted focus:outline-none"
+            />
+            <button
+              type="submit"
+              aria-label="Search"
+              className="flex h-full w-10 shrink-0 cursor-pointer items-center justify-center bg-primary text-primary-fg transition-colors hover:bg-primary-hover"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+          </form>
+          {renderSearchDropdown()}
+        </div>
+
+        {/* Mobile Drawer Menu */}
+        {mobileMenuOpen && (
+          <div
+            ref={mobileMenuRef}
+            className="border-t border-line bg-surface px-4 py-4 shadow-lg lg:hidden"
+          >
+            <div className="space-y-4">
+              {/* Divisions */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Divisions
+                </p>
+                <div className="grid grid-cols-1 gap-2">
                   <button
+                    type="button"
                     onClick={() => {
-                      onNavigate("profile");
+                      onNavigate("stationery");
                       setMobileMenuOpen(false);
                     }}
-                    className="flex items-center gap-2 text-left group cursor-pointer"
+                    className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors ${
+                      currentView === "stationery"
+                        ? "border-primary bg-primary-soft"
+                        : "border-line bg-canvas hover:bg-surface-muted"
+                    }`}
                   >
-                    {currentUser.image ? (
-                      <img
-                        src={currentUser.image}
-                        alt={currentUser.name}
-                        referrerPolicy="no-referrer"
-                        className="h-9 w-9 rounded-full border border-gray-600 object-cover group-hover:border-[#0F9B8E] transition-colors"
-                      />
-                    ) : (
-                      <div className="h-9 w-9 rounded-full bg-teal-600 text-white flex items-center justify-center font-serif text-xs font-bold group-hover:bg-teal-500 transition-colors">
-                        {currentUser.name.substring(0, 2).toUpperCase()}
-                      </div>
-                    )}
+                    <JaStationeryLogo size={26} />
                     <div>
-                      <div className="text-sm font-medium text-white group-hover:text-teal-300 transition-colors">{currentUser.name}</div>
-                      <div className="text-xs font-medium text-gray-400 capitalize">{currentUser.role}</div>
+                      <p className="text-sm font-semibold text-ink">JA Stationery</p>
+                      <p className="text-xs text-muted">Notebooks, pens &amp; office supplies</p>
                     </div>
                   </button>
+
                   <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate("levra");
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors ${
+                      currentView === "levra"
+                        ? "border-primary bg-primary-soft"
+                        : "border-line bg-canvas hover:bg-surface-muted"
+                    }`}
+                  >
+                    <LevraLogo size={26} />
+                    <div>
+                      <p className="text-sm font-semibold text-ink">Levra Essentials</p>
+                      <p className="text-xs text-muted">Everyday home &amp; kitchen goods</p>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Links */}
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { label: "Home", view: "home" },
+                  { label: "About Us", view: "about" },
+                  { label: "Contact", view: "contact" },
+                  { label: "Track Order", view: "live-tracking" },
+                ].map((link) => (
+                  <button
+                    key={link.view}
+                    type="button"
+                    onClick={() => {
+                      onNavigate(link.view);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`cursor-pointer rounded-lg border px-3 py-2 text-left text-sm font-medium ${
+                      currentView === link.view
+                        ? "border-primary bg-primary-soft text-primary"
+                        : "border-line text-ink hover:bg-surface-muted"
+                    }`}
+                  >
+                    {link.label}
+                  </button>
+                ))}
+              </div>
+
+              {currentUser && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate("orders");
+                      setMobileMenuOpen(false);
+                    }}
+                    className="cursor-pointer rounded-lg border border-line px-3 py-2 text-left text-sm font-medium text-ink hover:bg-surface-muted"
+                  >
+                    My Orders
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setIsNotifDrawerOpen(true);
+                    }}
+                    className="cursor-pointer rounded-lg border border-line px-3 py-2 text-left text-sm font-medium text-ink hover:bg-surface-muted"
+                  >
+                    Alerts {unreadCount > 0 ? `(${unreadCount})` : ""}
+                  </button>
+                </div>
+              )}
+
+              {currentUser?.role === "admin" && (
+                <div className="grid grid-cols-2 gap-2 border-t border-line pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate("delivery");
+                      setMobileMenuOpen(false);
+                    }}
+                    className="cursor-pointer rounded-lg border border-line bg-canvas px-3 py-2 text-left text-sm font-semibold text-ink"
+                  >
+                    Delivery Hub
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate("admin");
+                      setMobileMenuOpen(false);
+                    }}
+                    className="cursor-pointer rounded-lg bg-accent px-3 py-2 text-left text-sm font-semibold text-[#182A3A]"
+                  >
+                    Admin Suite
+                  </button>
+                </div>
+              )}
+
+              {/* Account actions */}
+              <div className="flex items-center justify-between border-t border-line pt-3">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-muted"
+                >
+                  {theme === "dark" ? <Sun className="h-4 w-4 text-accent" /> : <Moon className="h-4 w-4" />}
+                  <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+                </button>
+
+                {currentUser ? (
+                  <button
+                    type="button"
                     onClick={() => {
                       onLogout();
                       setMobileMenuOpen(false);
                     }}
-                    className="flex items-center gap-1 text-red-400 hover:text-red-300 text-sm py-1 px-2 hover:bg-red-500/10 rounded cursor-pointer"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-sale hover:bg-sale-soft"
                   >
                     <LogOut className="h-4 w-4" />
-                    Logout
+                    <span>Sign Out</span>
                   </button>
-                </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate("login");
+                      setMobileMenuOpen(false);
+                    }}
+                    className="cursor-pointer rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-fg hover:bg-primary-hover"
+                  >
+                    Sign In
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className="pt-4 border-t border-gray-800 px-3">
-                <button
-                  onClick={() => {
-                    onNavigate("login");
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2 border border-gray-600 rounded-md text-white hover:bg-gray-800 transition"
-                >
-                  <User className="h-4 w-4" />
-                  Portal Access
-                </button>
-              </div>
-            )}
+            </div>
           </div>
-        </div>
-      )}
-    </nav>
+        )}
+      </header>
 
-    {/* Slide-over Notification Drawer */}
-    <NotificationDrawer
-      isOpen={isNotifDrawerOpen}
-      onClose={() => setIsNotifDrawerOpen(false)}
-      notifications={notifications}
-      onMarkAsRead={handleMarkAsRead}
-      onMarkAllAsRead={handleMarkAllAsRead}
-      notifPermission={notifPermission}
-      onRequestPermission={handleRequestPermission}
-    />
+      <NotificationDrawer
+        isOpen={isNotifDrawerOpen}
+        onClose={() => setIsNotifDrawerOpen(false)}
+        notifications={notifications}
+        onMarkAsRead={handleMarkAsRead}
+        onMarkAllAsRead={handleMarkAllAsRead}
+        notifPermission={notifPermission}
+        onRequestPermission={handleRequestPermission}
+      />
     </>
   );
 }

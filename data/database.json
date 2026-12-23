@@ -17,176 +17,6 @@
   },
   "products": [
     {
-      "id": "m1",
-      "name": "Amoxicillin 500mg Capsules",
-      "description": "Broad-spectrum antibiotic used to treat bacterial infections. Prescription required. Store below 25°C in a dry place.",
-      "price": 450,
-      "category": "Prescriptions",
-      "shop": "medicals",
-      "stock": 45,
-      "image": "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=600&auto=format&fit=crop",
-      "tags": [
-        "Antibiotic",
-        "Infection",
-        "Essential Handhelds"
-      ],
-      "featured": true,
-      "isActive": true
-    },
-    {
-      "id": "m2",
-      "name": "Metformin 850mg Tablets",
-      "description": "Oral anti-diabetic drug indicated for type-2 diabetes mellitus management. Aids in blood sugar regulation.",
-      "price": 240,
-      "category": "Prescriptions",
-      "shop": "medicals",
-      "stock": 60,
-      "image": "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=600&auto=format&fit=crop",
-      "tags": [
-        "Diabetes",
-        "Sugar Control",
-        "Maintenance"
-      ],
-      "featured": false,
-      "isActive": true
-    },
-    {
-      "id": "m3",
-      "name": "Ibuprofen 400mg Rapid Relief",
-      "description": "Anti-inflammatory and pain reliever. Effective against headaches, muscle pain, fever, and dental discomfort.",
-      "price": 95,
-      "category": "Over-the-Counter",
-      "shop": "medicals",
-      "stock": 120,
-      "image": "https://images.unsplash.com/photo-1576091160550-2173dba999ef?w=600&auto=format&fit=crop",
-      "tags": [
-        "Fast Pain Relief",
-        "Fever reducer",
-        "Anti-inflammatory"
-      ],
-      "featured": true,
-      "isActive": true
-    },
-    {
-      "id": "m4",
-      "name": "Cetirizine 10mg Allergy Shield",
-      "description": "24-hour non-drowsy antihistamine for quick relief from running nose, sneezing, itchy eyes, and seasonal pollen allergies.",
-      "price": 120,
-      "category": "Over-the-Counter",
-      "shop": "medicals",
-      "stock": 80,
-      "image": "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=600&auto=format&fit=crop",
-      "tags": [
-        "Histamine Blocker",
-        "Allergies",
-        "Seasonal Relief"
-      ],
-      "featured": false,
-      "isActive": true
-    },
-    {
-      "id": "m5",
-      "name": "Digital Upper Arm Blood Pressure Monitor",
-      "description": "Fully automatic, clinical accuracy blood pressure monitor with dynamic cuff size 22-42cm, heart rate tracker, and 90 records memory.",
-      "price": 2999,
-      "category": "Medical Devices",
-      "shop": "medicals",
-      "stock": 15,
-      "image": "https://images.unsplash.com/photo-1603398938378-e54eab446dde?w=600&auto=format&fit=crop",
-      "tags": [
-        "Cardio Health",
-        "Home Monitor",
-        "Accurate Diagnostics"
-      ],
-      "featured": true,
-      "isActive": true
-    },
-    {
-      "id": "m6",
-      "name": "Fingertip Pulse Oximeter",
-      "description": "Dual-color OLED reader checking oxygen saturation level (SpO2) and pulse rate quickly and accurately. Perfect for home wellness care.",
-      "price": 1499,
-      "category": "Medical Devices",
-      "shop": "medicals",
-      "stock": 30,
-      "image": "https://images.unsplash.com/photo-1628151015664-7a7442749ec3?w=600&auto=format&fit=crop",
-      "tags": [
-        "Oxygen Tracker",
-        "Compact Health",
-        "Pulse Reader"
-      ],
-      "featured": false,
-      "isActive": true
-    },
-    {
-      "id": "m7",
-      "name": "Premium Multi-size Adhesive Bandages Pack",
-      "description": "Assorted flexible, waterproof fabric bandages with sterile non-stick wound pads to protect cuts and minor abrasions.",
-      "price": 60,
-      "category": "First Aid",
-      "shop": "medicals",
-      "stock": 140,
-      "image": "https://images.unsplash.com/photo-1603398938378-e54eab446dde?w=600&auto=format&fit=crop",
-      "tags": [
-        "Waterproof Protection",
-        "Sterile Cuts",
-        "Wound Care"
-      ],
-      "featured": false,
-      "isActive": true
-    },
-    {
-      "id": "m8",
-      "name": "Complete Emergency First Aid Kit",
-      "description": "Compact nylon zip container featuring 120 pieces premium sterile and antiseptic components for minor household and driving emergency management.",
-      "price": 1650,
-      "category": "First Aid",
-      "shop": "medicals",
-      "stock": 22,
-      "image": "https://images.unsplash.com/photo-1607613009820-a2debfb1f7d5?w=600&auto=format&fit=crop",
-      "tags": [
-        "Survival",
-        "Home Emergency",
-        "Comprehensive Kit"
-      ],
-      "featured": true,
-      "isActive": true
-    },
-    {
-      "id": "m9",
-      "name": "Multivitamin A-Z Daily Immune Boost",
-      "description": "Premium micronutrient support formulated with Vitamin C, D3, Zinc, Ginseng, and iron to improve persistent cell energy and robust daily immunity.",
-      "price": 720,
-      "category": "Wellness & Vitamins",
-      "shop": "medicals",
-      "stock": 95,
-      "image": "https://images.unsplash.com/photo-1471864190281-a93a3070b6de?w=600&auto=format&fit=crop",
-      "tags": [
-        "Immunity Booster",
-        "Zinc Minerals",
-        "Daily Wellness"
-      ],
-      "featured": true,
-      "isActive": true
-    },
-    {
-      "id": "m10",
-      "name": "High Pure Omega-3 Fish Oil 1000mg",
-      "description": "Triple-strength softgels packed with EPA and DHA values supporting natural cardiovascular rhythms, mental clarity, and visual precision.",
-      "price": 890,
-      "category": "Wellness & Vitamins",
-      "shop": "medicals",
-      "stock": 65,
-      "image": "https://images.unsplash.com/photo-1471864190281-a93a3070b6de?w=600&auto=format&fit=crop",
-      "tags": [
-        "Heart Helper",
-        "Brain Booster",
-        "Omega Fatty Acids"
-      ],
-      "featured": false,
-      "isActive": true
-    },
-    {
       "id": "s1",
       "name": "Double A A4 Copy Paper 80gsm",
       "description": "Premium smooth copy sheets engineered for high-speed printer execution. Smear-resistant, high brightness level, superb opacity.",
@@ -201,7 +31,14 @@
         "Anti-jam Fibres"
       ],
       "featured": true,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 250,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 250,
+      "pricePerPiece": 320
     },
     {
       "id": "s2",
@@ -218,7 +55,14 @@
         "Refillable Nib"
       ],
       "featured": true,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 18,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 18,
+      "pricePerPiece": 1850
     },
     {
       "id": "s3",
@@ -235,7 +79,14 @@
         "Journaling Colors"
       ],
       "featured": false,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 90,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 90,
+      "pricePerPiece": 450
     },
     {
       "id": "s4",
@@ -252,7 +103,14 @@
         "Threadbound Flat"
       ],
       "featured": true,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 75,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 75,
+      "pricePerPiece": 699
     },
     {
       "id": "s5",
@@ -269,7 +127,14 @@
         "Organized Life"
       ],
       "featured": false,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 40,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 40,
+      "pricePerPiece": 1249
     },
     {
       "id": "s6",
@@ -286,7 +151,14 @@
         "Accordion Poly"
       ],
       "featured": false,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 80,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 80,
+      "pricePerPiece": 349
     },
     {
       "id": "s7",
@@ -303,7 +175,14 @@
         "Pencil Sorting"
       ],
       "featured": true,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 25,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 25,
+      "pricePerPiece": 850
     },
     {
       "id": "s8",
@@ -320,7 +199,158 @@
         "Travel Paint Case"
       ],
       "featured": true,
-      "isActive": true
+      "isActive": true,
+      "stockQuantity": 15,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 15,
+      "pricePerPiece": 2200
+    },
+    {
+      "id": "l1",
+      "name": "Levra Premium Microfiber Cleaning Cloths (6-Pack)",
+      "description": "Ultra-soft, highly absorbent microfiber cloths perfect for household dust-busting, surface polishing, and screen cleaning without scratching.",
+      "price": 349,
+      "category": "Cleaning Supplies",
+      "shop": "levra",
+      "stock": 150,
+      "image": "https://images.unsplash.com/photo-1583947215259-38e31be8751f?w=600&auto=format&fit=crop",
+      "tags": [
+        "Microfiber",
+        "Scratch-Free",
+        "Dusting Essentials"
+      ],
+      "featured": true,
+      "isActive": true,
+      "stockQuantity": 150,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 150,
+      "pricePerPiece": 349
+    },
+    {
+      "id": "l2",
+      "name": "Levra Eco-Friendly Bamboo Kitchen Cutting Board Set",
+      "description": "3-piece organic bamboo cutting boards with juice grooves. Highly durable, knife-friendly surfaces for hygienic food prep.",
+      "price": 899,
+      "category": "Kitchen Essentials",
+      "shop": "levra",
+      "stock": 65,
+      "image": "https://images.unsplash.com/photo-1594385208974-2e75f9d8a84a?w=600&auto=format&fit=crop",
+      "tags": [
+        "Eco-friendly",
+        "Bamboo",
+        "Kitchen Tools"
+      ],
+      "featured": true,
+      "isActive": true,
+      "stockQuantity": 65,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 65,
+      "pricePerPiece": 899
+    },
+    {
+      "id": "l3",
+      "name": "Levra Natural Lavender Air Purifying Gel",
+      "description": "Long-lasting solid gel odor eliminator infused with organic lavender essential oils. Keeps living rooms, kitchens, and closets smelling fresh.",
+      "price": 180,
+      "category": "Home Essentials",
+      "shop": "levra",
+      "stock": 200,
+      "image": "https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?w=600&auto=format&fit=crop",
+      "tags": [
+        "Air Freshener",
+        "Lavender Oil",
+        "Odor Eliminator"
+      ],
+      "featured": false,
+      "isActive": true,
+      "stockQuantity": 200,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 200,
+      "pricePerPiece": 180
+    },
+    {
+      "id": "l4",
+      "name": "Levra Ergonomic Memory Foam Seat Cushion",
+      "description": "Premium memory foam seat support contoured to relieve hip and back fatigue. Ideal for office chairs, home workspace, and car seats.",
+      "price": 1499,
+      "category": "Home Essentials",
+      "shop": "levra",
+      "stock": 45,
+      "image": "https://images.unsplash.com/photo-1584100936595-c0654b55a2e2?w=600&auto=format&fit=crop",
+      "tags": [
+        "Memory Foam",
+        "Posture Support",
+        "Ergonomic Comfort"
+      ],
+      "featured": true,
+      "isActive": true,
+      "stockQuantity": 45,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 45,
+      "pricePerPiece": 1499
+    },
+    {
+      "id": "l5",
+      "name": "Levra Organic Aloe Vera Hydrating Hand Wash",
+      "description": "Gentle daily hand cleanser enriched with real aloe vera extracts and chamomile. Keeps hands clean, hydrated, and soft.",
+      "price": 120,
+      "category": "Personal Daily-use Items",
+      "shop": "levra",
+      "stock": 300,
+      "image": "https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?w=600&auto=format&fit=crop",
+      "tags": [
+        "Aloe Vera",
+        "Gentle Cleanse",
+        "Moisturizing Wash"
+      ],
+      "featured": false,
+      "isActive": true,
+      "stockQuantity": 300,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 300,
+      "pricePerPiece": 120
+    },
+    {
+      "id": "l6",
+      "name": "Levra Stainless Steel Chef Knife Set",
+      "description": "High-carbon stainless steel knife set with ergonomic grip handles and protective covers for precision cutting and slicing.",
+      "price": 1799,
+      "category": "Kitchen Essentials",
+      "shop": "levra",
+      "stock": 35,
+      "image": "https://images.unsplash.com/photo-1593618998160-e34014e67546?w=600&auto=format&fit=crop",
+      "tags": [
+        "Chef Knife",
+        "Stainless Steel",
+        "Kitchen Essentials"
+      ],
+      "featured": true,
+      "isActive": true,
+      "stockQuantity": 35,
+      "lowStockThreshold": 5,
+      "stockStatus": "in_stock",
+      "brand": "JANUZEN",
+      "piecesPerUnit": 1,
+      "totalUnitsAvailable": 35,
+      "pricePerPiece": 1799
     }
   ],
   "orders": [],
@@ -352,14 +382,38 @@
       "isActive": true
     }
   ],
-  "marquee": "🇮🇳 Authorized Corporate Logistics & Pharmacy Dispatches. High-opacity copypaper and certified standard healthcare kits available. Enjoy Free Secure Freight Delivery on all basket orders above ₹1000!",
+  "marquee": "🇮🇳 Authorized Corporate Logistics. High-opacity copypaper, luxury stationery, and verified home living essentials. Enjoy Free Secure Freight Delivery on all basket orders above ₹1000!",
   "reviews": [],
   "notifications": [],
   "wishlist": [],
   "sessions": [],
   "couponUsages": [],
   "auditLogs": [],
-  "pushSubscriptions": [],
+  "pushSubscriptions": [
+    {
+      "id": "sub_1786970965339_obya",
+      "endpoint": "https://fcm.googleapis.com/fcm/send/ftMFDwcMwXM:APA91bFvOwunzvDDs6AiApUuZTztcCJlIbGzTQB1yqqT_d6SOy688oY3AUD-o0gmZeZQ0nSW-4BJUhLPQsiMQpQa1DQ_8lgWCLfHeMp-j5DM5zQOsCCAe1hkNf4mxJv7u6ea5X01lCUt",
+      "keys": {
+        "p256dh": "BJF6Eo1xc2JI65KXcdWvHjQQMAVu8YkBbG2YX-iC9-XowKirrt8491sGF3eIpHy2omHBeIhDIUDlwU7rY-GHNqI",
+        "auth": "0BNZCr0O5EM4S_oYM7-fow"
+      },
+      "deviceInfo": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+      "createdAt": "2026-08-17T12:49:25.339Z",
+      "updatedAt": "2026-08-17T12:49:25.339Z"
+    },
+    {
+      "id": "sub_1786975561517_xjie",
+      "endpoint": "https://fcm.googleapis.com/fcm/send/exErpoHp2MA:APA91bHgKmGqEtJ1aJIKc1zfNSDSPBFzFe02EwDBpn7_hxzESw6GhOrLkvwH5Yb0efsHXuVty_5TvFwys0S8aWDg10P6L2wQze7PyxWsgTzdw4kVX6fYLNV7l33TJmOMlpIs3M0G1Ww4",
+      "keys": {
+        "p256dh": "BMxj_MjUqiXYJoCf9IMU56mBoulpo2AnsZ71zj_zIaV1tW5TBwjxAWGsQ7iRuISvKKDpi94CuXHYCBFZUgHw-58",
+        "auth": "jNY_8yPIDigKY-lINqGmCA"
+      },
+      "deviceInfo": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+      "createdAt": "2026-08-17T14:06:01.517Z",
+      "updatedAt": "2026-08-17T14:06:01.517Z"
+    }
+  ],
   "advertisements": [],
-  "paymentRecords": []
+  "paymentRecords": [],
+  "marqueeSpeed": 30
 }

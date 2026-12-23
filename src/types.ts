@@ -15,13 +15,157 @@ export interface ProductOption {
   price: number;
 }
 
+export type SeasonalBadgeType =
+  | ""
+  | "Christmas Pick"
+  | "Holiday Special"
+  | "Perfect Gift"
+  | "Festive Collection";
+
+export interface SantaOffer {
+  id: string;
+  message: string;
+  badge?: string;
+  ctaLabel?: string;
+  targetPage?: "stationery" | "levra" | "home" | "contact";
+  active: boolean;
+}
+
+export interface SeasonalConfig {
+  christmasMode: boolean;
+  snowfallEnabled: boolean;
+  festiveDecorationsEnabled: boolean;
+  christmasHeroEnabled: boolean;
+  festiveCursorEnabled: boolean;
+  peekingSantaEnabled: boolean;
+  santaOffers: SantaOffer[];
+}
+
+export type RewardCalculationBasis = "mrp" | "selling_price" | "actual_paid";
+export type RewardRateType = "per_100" | "per_1" | "fixed" | "percentage";
+export type RewardRoundingPolicy = "floor" | "round" | "ceil";
+
+export interface ProductRewardSettings {
+  enabled?: boolean;
+  explicitlyExcluded?: boolean;
+  basis?: RewardCalculationBasis | "";
+  rateType?: RewardRateType | "";
+  rateValue?: number;
+  fixedPoints?: number;
+  maxPointsPerProduct?: number | null;
+}
+
+export interface CategoryRewardRule {
+  category: string;
+  shop?: "stationery" | "levra" | "all";
+  enabled: boolean;
+  explicitlyExcluded: boolean;
+  basis?: RewardCalculationBasis | "";
+  rateType?: RewardRateType | "";
+  rateValue?: number;
+  fixedPoints?: number;
+  maxPointsPerProduct?: number | null;
+}
+
+export interface RewardsConfig {
+  enabled: boolean;
+  defaultBasis: RewardCalculationBasis;
+  defaultRateType: RewardRateType;
+  defaultRateValue: number;
+  defaultFixedPoints: number;
+  roundingPolicy: RewardRoundingPolicy;
+  minEligiblePurchaseAmount: number;
+  maxPointsPerProduct: number | null;
+  maxPointsPerOrder: number | null;
+  pointValueInr: number;
+  redemptionEnabled: boolean;
+  maxRedemptionPercentOfOrder: number;
+  minPointsToRedeem: number;
+  excludedCategories: string[];
+  categoryRules: CategoryRewardRule[];
+}
+
+export interface RewardLineBreakdown {
+  productId: string;
+  productName: string;
+  category: string;
+  shop: "stationery" | "levra";
+  quantity: number;
+  mrpUnit: number;
+  sellingUnit: number;
+  lineMrpTotal: number;
+  lineSellingTotal: number;
+  allocatedCouponDiscount: number;
+  allocatedRedeemedDiscount: number;
+  eligibleAmount: number;
+  basisUsed: RewardCalculationBasis;
+  rateTypeUsed: RewardRateType;
+  rateValueUsed: number;
+  fixedPointsUsed: number;
+  roundingPolicy: RewardRoundingPolicy;
+  ruleSource: "mandatory_exclusion" | "product_override" | "category_rule" | "global_default" | "program_disabled";
+  excluded: boolean;
+  exclusionReason?: string;
+  rawPoints: number;
+  pointsBeforeOrderCap: number;
+  earnedPoints: number;
+  maxProductCapApplied: boolean;
+}
+
+export interface OrderRewardsSummary {
+  programEnabled: boolean;
+  eligibleSubtotal: number;
+  excludedSubtotal: number;
+  minEligiblePurchaseAmount: number;
+  belowMinPurchase: boolean;
+  totalPointsBeforeOrderCap: number;
+  orderCapApplied: boolean;
+  maxPointsPerOrder: number | null;
+  totalEarnedPoints: number;
+  redeemedPoints: number;
+  loyaltyDiscountInr: number;
+  maxRedeemablePoints: number;
+  pointValueInr: number;
+  roundingPolicy: RewardRoundingPolicy;
+  basisBreakdown: Record<RewardCalculationBasis, number>;
+  eligibleItems: RewardLineBreakdown[];
+  excludedItems: RewardLineBreakdown[];
+  lines: RewardLineBreakdown[];
+  calculatedAt?: string;
+}
+
+export interface RewardTransaction {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  orderId?: string;
+  orderCode?: string;
+  type: "earn" | "redeem" | "reversal" | "adjustment";
+  points: number;
+  balanceAfter: number;
+  description: string;
+  idempotencyKey?: string;
+  createdAt: string;
+  metadata?: {
+    ruleSnapshot?: Partial<RewardsConfig>;
+    pointValueInr?: number;
+    basisBreakdown?: Record<RewardCalculationBasis, number>;
+    loyaltyDiscountInr?: number;
+    lineItems?: RewardLineBreakdown[];
+    orderTotal?: number;
+    couponDiscount?: number;
+  };
+}
+
 export interface Product {
   id: string;
   name: string;
   description: string;
   price: number;
+  mrp?: number;
   category: string;
-  shop: 'stationery' | 'zenora' | 'levra' | 'medicals';
+  shop: 'stationery' | 'levra';
   stock: number;
   stockQuantity?: number;
   lowStockThreshold?: number;
@@ -39,15 +183,18 @@ export interface Product {
   subcategory?: string;
   discountPrice?: number;
   unit?: string;
+  seasonalBadge?: SeasonalBadgeType;
+  rewardSettings?: ProductRewardSettings;
 }
 
 export interface OrderItem {
   productId: string;
   name: string;
   price: number;
+  mrp?: number;
   quantity: number;
   image: string;
-  shop: 'stationery' | 'zenora' | 'levra' | 'medicals';
+  shop: 'stationery' | 'levra';
   selectedOption?: ProductOption;
 }
 
@@ -62,6 +209,8 @@ export interface ShippingAddress {
 export interface OrderTotals {
   subtotal: number;
   discount?: number;
+  loyaltyDiscount?: number;
+  redeemedPoints?: number;
   shipping: number;
   tax: number;
   total: number;
@@ -89,13 +238,14 @@ export interface Order {
   hasStatusOverflow?: boolean;
   deliveryOTP?: string;
   invoiceEmailSent?: boolean;
+  rewardsSummary?: OrderRewardsSummary;
 }
 
 export interface WishlistItem {
   id: string;
   userId: string;
   productId: string;
-  productType: 'medicals' | 'stationery' | 'zenora' | 'levra';
+  productType: 'stationery' | 'levra';
   addedAt: string;
 }
 
@@ -104,7 +254,7 @@ export interface Message {
   name: string;
   email: string;
   subject: string;
-  shop: 'medicals' | 'stationery' | 'zenora' | 'levra' | 'general';
+  shop: 'stationery' | 'levra' | 'general';
   message: string;
   isRead: boolean;
   createdAt: string;

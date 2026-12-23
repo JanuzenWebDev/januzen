@@ -1,7 +1,7 @@
 // JANUZEN PWA Automatic Cache & Client Data Versioning System
 // Guarantees zero-manual-intervention updates across deployments while preserving essential user data.
 
-export const CURRENT_APP_VERSION = "v3.0.0-prod";
+export const CURRENT_APP_VERSION = "v3.3.0-prod";
 export const CURRENT_CACHE_NAME = `januzen-cache-${CURRENT_APP_VERSION}`;
 
 // Allowlist of essential storage keys to preserve during version migrations
@@ -13,6 +13,9 @@ export const ESSENTIAL_STORAGE_KEYS = [
   "januzen_wishlist",
   "januzen_notif_banner_dismissed",
   "januzen_push_asked",
+  "januzen_push_refresh_at",
+  "januzen_push_verify_at",
+  "januzen_version_checked_at",
   "januzen_app_version"
 ];
 
@@ -31,17 +34,21 @@ export async function checkAppVersionAndMigrate(): Promise<boolean> {
     versionChanged = true;
   }
 
-  // 2. Optionally check backend deployment endpoint (non-blocking)
-  try {
-    const res = await fetch(`/api/version?t=${Date.now()}`, { method: "GET" });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.version && data.version !== storedVersion && data.version !== CURRENT_APP_VERSION) {
-        versionChanged = true;
+  // 2. Check backend deployment endpoint at most once every 30 minutes per session
+  const lastChecked = Number(sessionStorage.getItem("januzen_version_checked_at") || "0");
+  if (!lastChecked || Date.now() - lastChecked > 30 * 60 * 1000) {
+    try {
+      sessionStorage.setItem("januzen_version_checked_at", String(Date.now()));
+      const res = await fetch("/api/version", { method: "GET" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.version && data.version !== CURRENT_APP_VERSION && storedVersion !== data.version) {
+          versionChanged = true;
+        }
       }
+    } catch {
+      // Network or offline error; fallback gracefully to local version check
     }
-  } catch (e) {
-    // Network or offline error; fallback gracefully to local version check
   }
 
   if (versionChanged || !storedVersion) {
@@ -58,9 +65,8 @@ export async function checkAppVersionAndMigrate(): Promise<boolean> {
  * Executes full client data and Cache Storage migration.
  */
 async function performDataAndCacheMigration(): Promise<void> {
-  // 1. Remove outdated/disposable localStorage & sessionStorage keys
+  // 1. Remove outdated/disposable localStorage keys (preserve sessionStorage cooldown flags)
   cleanupStorage(localStorage, "localStorage");
-  cleanupStorage(sessionStorage, "sessionStorage");
 
   // 2. Validate JWT token expiration (Preserve active sessions unless actually expired or invalid)
   validateAndPreserveSession();
@@ -201,25 +207,22 @@ export function setupServiceWorkerVersionControl(onUpdateDetected?: () => void):
     if (!sessionStorage.getItem(reloadKey)) {
       sessionStorage.setItem(reloadKey, "true");
       if (onUpdateDetected) onUpdateDetected();
-      setTimeout(() => {
-        window.location.reload();
-      }, 150);
     }
   };
 
   navigator.serviceWorker.addEventListener("controllerchange", handleControllerChange);
 
-  // Periodically check for waiting service workers (every 20 mins) and instruct them to skipWaiting
+  // Periodically check for waiting service workers (every 30 mins) without forcing page reloads
   const checkInterval = setInterval(() => {
+    if (typeof document !== "undefined" && document.hidden) return;
     navigator.serviceWorker.getRegistrations().then((registrations) => {
       for (const reg of registrations) {
         if (reg.waiting) {
           reg.waiting.postMessage({ type: "SKIP_WAITING" });
         }
-        reg.update().catch(() => {});
       }
     }).catch(() => {});
-  }, 60000 * 20);
+  }, 60000 * 30);
 
   return () => {
     navigator.serviceWorker.removeEventListener("controllerchange", handleControllerChange);

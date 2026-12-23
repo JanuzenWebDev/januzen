@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { Order } from "../types";
 import { safeLocalStorage as localStorage, safeSessionStorage as sessionStorage } from "../utils/storage";
+import { SAFE_SOCKET_OPTIONS } from "../lib/apiCache";
 
 interface LiveTrackingViewProps {
   orderId?: string;
@@ -212,7 +213,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
   React.useEffect(() => {
     if (!selectedOrderId) return;
 
-    const socket = io();
+    const socket = io(SAFE_SOCKET_OPTIONS);
     socketRef.current = socket;
 
     socket.on("connect", () => {
@@ -449,7 +450,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
         // D. INITIAL POLYLINE
         if (routeCoords && routeCoords.length > 0) {
           markersRef.current.routeLine = L.polyline(routeCoords, {
-            color: "#0F9B8E",
+            color: "#245B7A",
             weight: 5,
             opacity: 0.85,
             dashArray: trackingData.status === "accepted" ? "5, 10" : undefined
@@ -529,7 +530,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
       }
       if (routeCoords && routeCoords.length > 0) {
         markersRef.current.routeLine = L.polyline(routeCoords, {
-          color: "#0F9B8E",
+          color: "#245B7A",
           weight: 5,
           opacity: 0.85,
           dashArray: trackingData.status === "accepted" ? "5, 10" : undefined
@@ -561,7 +562,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
     const s = String(status || "").toLowerCase();
     if (s === "delivered") return { label: "Delivered Successfully", color: "bg-emerald-500 text-white" };
     if (s === "cancelled") return { label: "Cancelled", color: "bg-red-500 text-white" };
-    if (s === "out_for_delivery") return { label: "Out For Delivery", color: "bg-[#0F9B8E] text-white animate-pulse" };
+    if (s === "out_for_delivery") return { label: "Out For Delivery", color: "bg-[#245B7A] text-white animate-pulse" };
     if (s === "dispatched") return { label: "Dispatched From Hub", color: "bg-indigo-600 text-white" };
     return { label: "Accepted & Preparing", color: "bg-amber-500 text-white" };
   };
@@ -583,7 +584,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
             <div>
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
-                <span className="text-[10px] font-mono font-bold tracking-widest text-[#0F9B8E] uppercase">RADAR NETWORK LIVE</span>
+                <span className="text-[10px] font-mono font-bold tracking-widest text-[#245B7A] uppercase">RADAR NETWORK LIVE</span>
               </div>
               <h1 className="font-serif text-lg font-black tracking-tight leading-none mt-1 text-white">JANUZEN Live Dispatch Telemetry</h1>
             </div>
@@ -595,7 +596,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
             <select
               value={selectedOrderId}
               onChange={(e) => setSelectedOrderId(e.target.value)}
-              className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#0F9B8E] cursor-pointer w-full sm:w-56 font-mono font-bold shadow-sm"
+              className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#245B7A] cursor-pointer w-full sm:w-56 font-mono font-bold shadow-sm"
             >
               {ordersList.length === 0 ? (
                 <option value="">No dispatches found</option>
@@ -620,7 +621,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
               className="p-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-slate-300 hover:text-white transition-all cursor-pointer shadow-sm disabled:opacity-50 shrink-0"
               title="Force Telemetry Sync"
             >
-              <RefreshCw className={`h-4.5 w-4.5 ${refreshing ? "animate-spin text-[#0F9B8E]" : ""}`} />
+              <RefreshCw className={`h-4.5 w-4.5 ${refreshing ? "animate-spin text-[#245B7A]" : ""}`} />
             </button>
           </div>
         </div>
@@ -634,7 +635,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
           <div className="lg:col-span-3 bg-white border border-gray-150 rounded-3xl p-16 flex flex-col items-center justify-center text-center shadow-sm">
             <div className="relative flex items-center justify-center">
               <span className="absolute inline-flex h-16 w-16 rounded-full bg-teal-400/20 animate-ping"></span>
-              <div className="h-12 w-12 rounded-full bg-[#0F9B8E] text-white flex items-center justify-center shadow-lg">
+              <div className="h-12 w-12 rounded-full bg-[#245B7A] text-white flex items-center justify-center shadow-lg">
                 <Bike className="h-6 w-6 animate-bounce" />
               </div>
             </div>
@@ -657,7 +658,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
                       key={o.id}
                       onClick={() => setSelectedOrderId(o.id)}
                       style={{ cursor: "pointer" }}
-                      className="text-left w-full p-2.5 bg-white border rounded-xl hover:border-[#0F9B8E] hover:shadow-xs transition-all flex justify-between items-center font-mono text-xs"
+                      className="text-left w-full p-2.5 bg-white border rounded-xl hover:border-[#245B7A] hover:shadow-xs transition-all flex justify-between items-center font-mono text-xs"
                     >
                       <div>
                         <p className="font-bold text-slate-900">{o.orderId}</p>
@@ -694,7 +695,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
                 <div>
                   <span className="text-[10px] font-mono font-bold text-gray-400 uppercase tracking-wider">Estimated Handover Time</span>
                   <div className="flex items-baseline gap-1 mt-1">
-                    <h2 className="font-serif text-3xl font-black text-[#0D1B2A] tracking-tight">{etaMinutes}</h2>
+                    <h2 className="font-serif text-3xl font-black text-[#182A3A] tracking-tight">{etaMinutes}</h2>
                     <span className="text-sm font-semibold text-gray-600 font-sans">Minutes remaining</span>
                   </div>
                 </div>
@@ -859,7 +860,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
                     <div key={idx} className="flex justify-between items-center text-xs">
                       <div className="flex-grow pr-3">
                         <p className="font-medium text-slate-900 leading-snug">{it.name}</p>
-                        <p className="text-[9px] text-gray-400 font-mono mt-0.5">{it.shop === "medicals" ? "Nuthan Medicals" : "JA Stationery"}</p>
+                        <p className="text-[9px] text-gray-400 font-mono mt-0.5">{it.shop === "stationery" ? "JA Stationery" : "Levra Essentials"}</p>
                       </div>
                       <span className="font-mono text-slate-500 shrink-0">x{it.quantity}</span>
                     </div>
@@ -878,7 +879,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
               {/* Map controls floating bar */}
               <div className="bg-white border border-gray-150 rounded-2xl p-3 shadow-xs flex flex-wrap justify-between items-center gap-3">
                 <div className="flex items-center gap-2">
-                  <span className={`flex h-2.5 w-2.5 rounded-full ${trackingEnded ? "bg-slate-400 animate-none" : "bg-[#0F9B8E] animate-pulse"}`} />
+                  <span className={`flex h-2.5 w-2.5 rounded-full ${trackingEnded ? "bg-slate-400 animate-none" : "bg-[#245B7A] animate-pulse"}`} />
                   <span className="text-xs text-slate-800 font-medium">Tracking Order ID: <b className="font-mono">{activeOrder.orderId}</b></span>
                 </div>
                 

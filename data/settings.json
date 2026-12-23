@@ -1,5 +1,64 @@
 {
   "shippingCostPerKm": 15,
   "deliveryDistanceKms": 10,
-  "gstPercentage": 5
+  "gstPercentage": 5,
+  "seasonalConfig": {
+    "christmasMode": true,
+    "snowfallEnabled": true,
+    "festiveDecorationsEnabled": true,
+    "christmasHeroEnabled": true,
+    "festiveCursorEnabled": true,
+    "peekingSantaEnabled": true,
+    "santaOffers": [
+      {
+        "id": "offer_free_ship",
+        "badge": "FREE DELIVERY",
+        "message": "Ho ho ho! Free shipping on orders over ₹1,000 across Hyderabad.",
+        "ctaLabel": "Shop Now",
+        "targetPage": "stationery",
+        "active": true
+      },
+      {
+        "id": "offer_stationery_gifts",
+        "badge": "GIFT PICKS",
+        "message": "Thoughtful journals, pens & desk sets ready for Christmas gifting.",
+        "ctaLabel": "JA Stationery",
+        "targetPage": "stationery",
+        "active": true
+      },
+      {
+        "id": "offer_levra_home",
+        "badge": "HOME ESSENTIALS",
+        "message": "Warm up your home this season with curated Levra Essentials.",
+        "ctaLabel": "Explore Levra",
+        "targetPage": "levra",
+        "active": true
+      },
+      {
+        "id": "offer_corporate_gst",
+        "badge": "BULK ORDERS",
+        "message": "Need festive office hampers? Get GST invoicing on bulk orders.",
+        "ctaLabel": "Request Quote",
+        "targetPage": "contact",
+        "active": true
+      }
+    ]
+  },
+  "rewardsConfig": {
+    "enabled": true,
+    "defaultBasis": "mrp",
+    "defaultRateType": "per_100",
+    "defaultRateValue": 5,
+    "defaultFixedPoints": 10,
+    "roundingPolicy": "floor",
+    "minEligiblePurchaseAmount": 0,
+    "maxPointsPerProduct": null,
+    "maxPointsPerOrder": null,
+    "pointValueInr": 1,
+    "redemptionEnabled": true,
+    "maxRedemptionPercentOfOrder": 50,
+    "minPointsToRedeem": 10,
+    "excludedCategories": [],
+    "categoryRules": []
+  }
 }

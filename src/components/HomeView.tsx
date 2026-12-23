@@ -1,943 +1,790 @@
-import React from "react";
-import { gsap } from "gsap";
-import { 
-  ArrowRight, ShieldCheck, Truck, Clock, Sparkles, Inbox, 
-  Activity, BookOpen, Quote, HelpCircle, Star, ArrowUpRight, Heart, Share2, Check
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  Truck,
+  ShieldCheck,
+  FileText,
+  RotateCcw,
+  Star,
+  CheckCircle2,
+  Mail,
+  Gift,
+  Sparkles,
 } from "lucide-react";
 import { Product } from "../types";
-import { JanuzenLogo, JaStationeryLogo, LevraLogo, ZenoraLogo } from "./Logos";
-import { ProductCardSkeleton, TestimonialSkeleton } from "./SkeletonLoader";
-import ImageWithLoader from "./ImageWithLoader";
+import ProductCard from "./ProductCard";
+import { useSeasonal } from "../config/seasonal";
+import { useHeroEntrance, useScrollReveals } from "../lib/animations";
+import { cachedFetchJson } from "../lib/apiCache";
+import {
+  EvergreenSprig,
+  FestiveStringLights,
+  HolidayStarDivider,
+} from "./seasonal/ChristmasDecorations";
+import ChristmasPromoSection from "./seasonal/ChristmasPromoSection";
+import heroShowcase from "../assets/images/hero_commerce_showcase_1798019223621.jpg";
+import xmasHeroShowcase from "../assets/images/xmas_hero_showcase_1798020249752.jpg";
+import stationeryShowcase from "../assets/images/category_ja_stationery_1798019223101.jpg";
+import levraShowcase from "../assets/images/category_levra_essentials_1798019223948.jpg";
+import corporateBulkBanner from "../assets/images/promo_corporate_bulk_1798019223282.jpg";
 
 interface HomeViewProps {
   onNavigate: (view: string, params?: Record<string, any>) => void;
   featuredProducts: Product[];
   onAddToBag: (product: Product) => void;
   wishlistProductIds?: string[];
-  onToggleWishlist?: (productId: string, productType: 'stationery' | 'zenora' | 'levra') => void;
+  onToggleWishlist?: (productId: string, productType: "stationery" | "levra") => void;
 }
 
-export default function HomeView({ 
-  onNavigate, 
-  featuredProducts, 
-  onAddToBag, 
-  wishlistProductIds = [], 
-  onToggleWishlist 
+const TESTIMONIALS = [
+  {
+    name: "Ananya Rao",
+    role: "Operations Lead, Hyderabad",
+    quote:
+      "Every monthly office stationery order arrives packed neatly with a clear GST invoice. JA Stationery has made restocking effortless.",
+  },
+  {
+    name: "Karthik Nair",
+    role: "Verified Home Buyer",
+    quote:
+      "Levra Essentials products feel thoughtfully made and durable. The bamboo board and microfiber cloths became daily staples right away.",
+  },
+  {
+    name: "Meera Kulkarni",
+    role: "Studio Director",
+    quote:
+      "From crisp hardcover journals to fast Hyderabad delivery, Januzen LLP consistently gets the details right.",
+  },
+];
+
+export default function HomeView({
+  onNavigate,
+  featuredProducts,
+  onAddToBag,
+  wishlistProductIds = [],
+  onToggleWishlist,
 }: HomeViewProps) {
-  const [newsEmail, setNewsEmail] = React.useState("");
-  const [successMsg, setSuccessMsg] = React.useState("");
-  const [errorMsg, setErrorMsg] = React.useState("");
-  const [copiedId, setCopiedId] = React.useState<string | null>(null);
-  const [testimonialsLoading, setTestimonialsLoading] = React.useState(true);
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [newsletterEmail, setNewsletterEmail] = useState("");
+  const [newsletterStatus, setNewsletterStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [newsletterMsg, setNewsletterMsg] = useState("");
+  const { config: seasonal } = useSeasonal();
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
 
-  const communityVoices = [
-    {
-      text: "The seamless transition to the Levra sector for household and home essentials is exceptional. We get top-tier cleaning agents and kitchen essentials delivered on one clean corporate account.",
-      author: "Nikhil",
-      role: "Operations Director",
-      avatar: "NK",
-      color: "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-900/60 text-indigo-800 dark:text-indigo-300"
-    },
-    {
-      text: "JA Stationery's archival-grade executive journals and fountain pens have transformed our boardroom note-taking. The craftsmanship and paper tactile feel are exceptional.",
-      author: "Neel Akash",
-      role: "Executive Director",
-      avatar: "NA",
-      color: "bg-amber-50 dark:bg-amber-950/45 border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-300"
-    },
-    {
-      text: "I am deeply impressed by JA Stationery's premium drawing books and customized organizers. Their attention to paper quality and high-GSM feel is unmatched for professional design work.",
-      author: "Manasa",
-      role: "Lead Architect & Creative",
-      avatar: "MS",
-      color: "bg-amber-50 dark:bg-amber-950/45 border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-300"
-    },
-    {
-      text: "Everyday home essentials from Levra have streamlined our office pantry and hygiene supplies. From bio-friendly dishwashers to everyday utilities, the delivery is consistently flawless.",
-      author: "Riya",
-      role: "Procurement Manager",
-      avatar: "RY",
-      color: "bg-purple-50 dark:bg-purple-950/45 border-purple-200 dark:border-purple-900/60 text-purple-800 dark:text-purple-300"
-    },
-    {
-      text: "Consolidated ordering across JA Stationery and Levra Essentials simplifies our multi-department bookkeeping. One verified platform for workstation files and home utilities is a marvel.",
-      author: "Akhil",
-      role: "Corporate Finance Controller",
-      avatar: "AK",
-      color: "bg-slate-100 dark:bg-slate-900/45 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-300"
-    },
-    {
-      text: "The sheer quality of the brass-fitted writing tools and executive academic diaries from JA Stationery makes them the perfect corporate gifts. Refined aesthetic combined with pure utility.",
-      author: "Sunny",
-      role: "Brand Strategist",
-      avatar: "SN",
-      color: "bg-yellow-50 dark:bg-yellow-950/45 border-yellow-200 dark:border-yellow-900/60 text-yellow-800 dark:text-yellow-300"
-    },
-    {
-      text: "Levra's kitchen and daily household items have outstanding durability. Combining fine writing supplies with living essentials makes Januzen Global our true single-source enterprise partner.",
-      author: "Deepak",
-      role: "Facilities Management Head",
-      avatar: "DP",
-      color: "bg-sky-50 dark:bg-sky-950/45 border-sky-200 dark:border-sky-900/60 text-sky-800 dark:text-sky-300"
-    },
-    {
-      text: "Ordering supplies in bulk through JA Stationery and Levra is smooth and reliable. Pristine packaging and prompt customer service.",
-      author: "Abhishek",
-      role: "Operations Lead",
-      avatar: "AB",
-      color: "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-200 dark:border-indigo-900/60 text-indigo-800 dark:text-indigo-300"
+  const isChristmasMode = seasonal.christmasMode;
+  const isChristmasHero = isChristmasMode && seasonal.christmasHeroEnabled;
+  const showDecorations = isChristmasMode && seasonal.festiveDecorationsEnabled;
+
+  useHeroEntrance(heroRef, [isChristmasHero]);
+  useScrollReveals(pageRef, [isChristmasMode, catalogProducts.length > 0]);
+
+  useEffect(() => {
+    let active = true;
+    cachedFetchJson<{ products?: Product[] }>("/api/products?limit=48", { ttlMs: 60_000 })
+      .then((data) => {
+        if (active && data && Array.isArray(data.products)) {
+          setCatalogProducts(data.products);
+        }
+      })
+      .catch((err) => console.error("Failed to fetch homepage catalog:", err))
+      .finally(() => {
+        if (active) setLoadingCatalog(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Derive Featured, Best Sellers, and New Arrivals strictly from real DB records
+  const allProducts = catalogProducts.length > 0 ? catalogProducts : featuredProducts;
+  const featured = (featuredProducts.length > 0 ? featuredProducts : allProducts).slice(0, 4);
+
+  const bestSellers = React.useMemo(() => {
+    const withDiscountOrPopular = [...allProducts].sort((a, b) => {
+      const aFeatured = a.featured ? 1 : 0;
+      const bFeatured = b.featured ? 1 : 0;
+      if (bFeatured !== aFeatured) return bFeatured - aFeatured;
+      return (b.stock || 0) - (a.stock || 0);
+    });
+    const featuredIds = new Set(featured.map((p) => p.id));
+    const distinct = withDiscountOrPopular.filter((p) => !featuredIds.has(p.id));
+    return (distinct.length >= 4 ? distinct : withDiscountOrPopular).slice(0, 4);
+  }, [allProducts, featured]);
+
+  const newArrivals = React.useMemo(() => {
+    const sorted = [...allProducts].sort((a, b) => {
+      const da = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const db = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return db - da;
+    });
+    return sorted.slice(0, 4);
+  }, [allProducts]);
+
+  const stationeryCount = allProducts.filter((p) => p.shop === "stationery").length;
+  const levraCount = allProducts.filter((p) => p.shop === "levra").length;
+
+  const handleToggle = (product: Product) => {
+    if (onToggleWishlist) {
+      onToggleWishlist(product.id, product.shop);
     }
-  ];
-
-  // Elite GSAP interactive handlers for smooth micro-animations and section hovers
-  const handleCard1Enter = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const logo = card.querySelector(".gsap-division-logo");
-    const arrow = card.querySelector(".gsap-division-arrow");
-    const tag = card.querySelector(".gsap-division-tag");
-    
-    gsap.to(card, { 
-      y: -10, 
-      scale: 1.01, 
-      borderColor: "rgba(15, 155, 142, 0.5)", 
-      boxShadow: "0 25px 40px -15px rgba(15, 155, 142, 0.18)", 
-      duration: 0.4, 
-      ease: "power2.out" 
-    });
-    if (logo) gsap.to(logo, { scale: 1.14, rotation: 10, duration: 0.45, ease: "back.out(1.8)" });
-    if (arrow) gsap.to(arrow, { x: 6, duration: 0.3, ease: "power2.out" });
-    if (tag) gsap.to(tag, { scale: 1.05, duration: 0.3, ease: "back.out(1.5)" });
   };
 
-  const handleCard1Leave = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const logo = card.querySelector(".gsap-division-logo");
-    const arrow = card.querySelector(".gsap-division-arrow");
-    const tag = card.querySelector(".gsap-division-tag");
-    
-    gsap.to(card, { 
-      y: 0, 
-      scale: 1, 
-      borderColor: "rgba(20, 184, 166, 0.2)", 
-      boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05)", 
-      duration: 0.4, 
-      ease: "power2.out" 
-    });
-    if (logo) gsap.to(logo, { scale: 1, rotation: 0, duration: 0.4, ease: "power2.out" });
-    if (arrow) gsap.to(arrow, { x: 0, duration: 0.3, ease: "power2.out" });
-    if (tag) gsap.to(tag, { scale: 1, duration: 0.3, ease: "power2.out" });
+  const handleSelectProduct = (product: Product) => {
+    onNavigate("product-detail", { productId: product.id });
   };
 
-  const handleCard2Enter = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const logo = card.querySelector(".gsap-division-logo");
-    const arrow = card.querySelector(".gsap-division-arrow");
-    const tag = card.querySelector(".gsap-division-tag");
-    
-    gsap.to(card, { 
-      y: -10, 
-      scale: 1.01, 
-      borderColor: "rgba(212, 130, 10, 0.5)", 
-      boxShadow: "0 25px 40px -15px rgba(212, 130, 10, 0.18)", 
-      duration: 0.4, 
-      ease: "power2.out" 
-    });
-    if (logo) gsap.to(logo, { scale: 1.14, rotation: -10, duration: 0.45, ease: "back.out(1.8)" });
-    if (arrow) gsap.to(arrow, { x: 6, duration: 0.3, ease: "power2.out" });
-    if (tag) gsap.to(tag, { scale: 1.05, duration: 0.3, ease: "back.out(1.5)" });
-  };
-
-  const handleCard2Leave = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const logo = card.querySelector(".gsap-division-logo");
-    const arrow = card.querySelector(".gsap-division-arrow");
-    const tag = card.querySelector(".gsap-division-tag");
-    
-    gsap.to(card, { 
-      y: 0, 
-      scale: 1, 
-      borderColor: "rgba(245, 158, 11, 0.2)", 
-      boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05)", 
-      duration: 0.4, 
-      ease: "power2.out" 
-    });
-    if (logo) gsap.to(logo, { scale: 1, rotation: 0, duration: 0.4, ease: "power2.out" });
-    if (arrow) gsap.to(arrow, { x: 0, duration: 0.3, ease: "power2.out" });
-    if (tag) gsap.to(tag, { scale: 1, duration: 0.3, ease: "power2.out" });
-  };
-
-  const handleCard3Enter = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const logo = card.querySelector(".gsap-division-logo");
-    const arrow = card.querySelector(".gsap-division-arrow");
-    const tag = card.querySelector(".gsap-division-tag");
-    
-    gsap.to(card, { 
-      y: -10, 
-      scale: 1.01, 
-      borderColor: "rgba(99, 102, 241, 0.5)", 
-      boxShadow: "0 25px 40px -15px rgba(99, 102, 241, 0.18)", 
-      duration: 0.4, 
-      ease: "power2.out" 
-    });
-    if (logo) gsap.to(logo, { scale: 1.14, rotation: -10, duration: 0.45, ease: "back.out(1.8)" });
-    if (arrow) gsap.to(arrow, { x: 6, duration: 0.3, ease: "power2.out" });
-    if (tag) gsap.to(tag, { scale: 1.05, duration: 0.3, ease: "back.out(1.5)" });
-  };
-
-  const handleCard3Leave = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const logo = card.querySelector(".gsap-division-logo");
-    const arrow = card.querySelector(".gsap-division-arrow");
-    const tag = card.querySelector(".gsap-division-tag");
-    
-    gsap.to(card, { 
-      y: 0, 
-      scale: 1, 
-      borderColor: "rgba(99, 102, 241, 0.2)", 
-      boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05)", 
-      duration: 0.4, 
-      ease: "power2.out" 
-    });
-    if (logo) gsap.to(logo, { scale: 1, rotation: 0, duration: 0.4, ease: "power2.out" });
-    if (arrow) gsap.to(arrow, { x: 0, duration: 0.3, ease: "power2.out" });
-    if (tag) gsap.to(tag, { scale: 1, duration: 0.3, ease: "power2.out" });
-  };
-
-  const handleStatEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-    const box = e.currentTarget;
-    const val = box.querySelector(".gsap-stat-val");
-    gsap.to(box, { y: -6, duration: 0.3, ease: "power2.out" });
-    if (val) gsap.to(val, { scale: 1.08, duration: 0.3, ease: "back.out(1.5)" });
-  };
-
-  const handleStatLeave = (e: React.MouseEvent<HTMLDivElement>) => {
-    const box = e.currentTarget;
-    const val = box.querySelector(".gsap-stat-val");
-    gsap.to(box, { y: 0, duration: 0.3, ease: "power2.out" });
-    if (val) gsap.to(val, { scale: 1, duration: 0.3, ease: "power2.out" });
-  };
-
-  const handleProductCardEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const img = card.querySelector(".gsap-product-img img");
-    const badge = card.querySelector(".gsap-product-badge");
-    const btn = card.querySelector(".gsap-product-btn");
-    
-    gsap.to(card, { 
-      y: -8, 
-      borderColor: "rgba(212, 130, 10, 0.3)",
-      boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.08), 0 10px 10px -5px rgba(0, 0, 0, 0.04)", 
-      duration: 0.35, 
-      ease: "power2.out" 
-    });
-    if (img) gsap.to(img, { scale: 1.06, duration: 0.4, ease: "power2.out" });
-    if (badge) gsap.to(badge, { scale: 1.05, duration: 0.3, ease: "back.out(1.5)" });
-    if (btn) gsap.to(btn, { scale: 1.03, duration: 0.25, ease: "power2.out" });
-  };
-
-  const handleProductCardLeave = (e: React.MouseEvent<HTMLDivElement>) => {
-    const card = e.currentTarget;
-    const img = card.querySelector(".gsap-product-img img");
-    const badge = card.querySelector(".gsap-product-badge");
-    const btn = card.querySelector(".gsap-product-btn");
-    
-    gsap.to(card, { 
-      y: 0, 
-      borderColor: "rgba(229, 231, 235, 0.8)",
-      boxShadow: "0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05)", 
-      duration: 0.35, 
-      ease: "power2.out" 
-    });
-    if (img) gsap.to(img, { scale: 1, duration: 0.4, ease: "power2.out" });
-    if (badge) gsap.to(badge, { scale: 1, duration: 0.3, ease: "power2.out" });
-    if (btn) gsap.to(btn, { scale: 1, duration: 0.25, ease: "power2.out" });
-  };
-
-  const handleActionBtnEnter = (e: React.MouseEvent<HTMLButtonElement>) => {
-    gsap.to(e.currentTarget, { scale: 1.15, rotation: 5, duration: 0.25, ease: "back.out(1.8)" });
-  };
-
-  const handleActionBtnLeave = (e: React.MouseEvent<HTMLButtonElement>) => {
-    gsap.to(e.currentTarget, { scale: 1, rotation: 0, duration: 0.25, ease: "power2.out" });
-  };
-
-  React.useEffect(() => {
-    const timer = setTimeout(() => setTestimonialsLoading(false), 1200);
-    return () => clearTimeout(timer);
-  }, []);
-
-  React.useEffect(() => {
-    // Elegant entrance timeline for the premium brand launch
-    const tl = gsap.timeline();
-    
-    tl.fromTo(
-      ".gsap-hero-badge",
-      { opacity: 0, y: -15 },
-      { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }
-    );
-    
-    tl.fromTo(
-      ".gsap-hero-title",
-      { opacity: 0, y: 30 },
-      { opacity: 1, y: 0, duration: 0.9, cubicBezier: "0.16, 1, 0.3, 1" },
-      "-=0.4"
-    );
-
-    tl.fromTo(
-      ".gsap-hero-desc",
-      { opacity: 0, y: 20 },
-      { opacity: 1, y: 0, duration: 0.8, ease: "power2.out" },
-      "-=0.5"
-    );
-
-    tl.fromTo(
-      ".gsap-hero-btns",
-      { opacity: 0, scale: 0.95 },
-      { opacity: 1, scale: 1, duration: 0.7, ease: "back.out(1.2)" },
-      "-=0.4"
-    );
-
-    tl.fromTo(
-      ".gsap-hero-frame",
-      { opacity: 0, x: 40, rotate: 3 },
-      { opacity: 1, x: 0, rotate: 0, duration: 1, ease: "power3.out" },
-      "-=0.8"
-    );
-
-    // Staggered divisions card block
-    gsap.fromTo(
-      ".gsap-division-card",
-      { opacity: 0, y: 40 },
-      { opacity: 1, y: 0, duration: 0.8, stagger: 0.25, ease: "power3.out", scrollTrigger: ".gsap-division-card", delay: 0.2 }
-    );
-
-    // Staggered stats counters
-    gsap.fromTo(
-      ".gsap-stat-box",
-      { opacity: 0, scale: 0.9 },
-      { opacity: 1, scale: 1, duration: 0.6, stagger: 0.12, ease: "back.out(1.5)", delay: 0.5 }
-    );
-
-    // Featured product list staggered entrance
-    gsap.fromTo(
-      ".gsap-product-tile",
-      { opacity: 0, y: 25 },
-      { opacity: 1, y: 0, duration: 0.7, stagger: 0.1, ease: "power2.out", delay: 0.6 }
-    );
-
-    // Testimonial entries
-    gsap.fromTo(
-      ".gsap-testimonial-item",
-      { opacity: 0, x: -10 },
-      { opacity: 1, x: 0, duration: 0.7, stagger: 0.15, ease: "power3.out", delay: 0.7 }
-    );
-  }, []);
-
-  const handleSubscribe = async (e: React.FormEvent) => {
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newsEmail) return;
+    if (!newsletterEmail.trim()) return;
+    setNewsletterStatus("loading");
+    setNewsletterMsg("");
     try {
       const res = await fetch("/api/newsletter", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: newsEmail })
+        body: JSON.stringify({ email: newsletterEmail.trim() }),
       });
       const data = await res.json();
       if (res.ok) {
-        setSuccessMsg(data.message || "Subscribed successfully!");
-        setNewsEmail("");
-        setTimeout(() => setSuccessMsg(""), 4000);
+        setNewsletterStatus("success");
+        setNewsletterMsg(data.message || "Subscribed! You'll hear about new arrivals first.");
+        setNewsletterEmail("");
       } else {
-        setErrorMsg(data.error || "Subscription failed");
-        setTimeout(() => setErrorMsg(""), 4000);
+        setNewsletterStatus("error");
+        setNewsletterMsg(data.error || "Please enter a valid email address.");
       }
-    } catch (err) {
-      setErrorMsg("Failed to connect to backend server.");
-      setTimeout(() => setErrorMsg(""), 4000);
+    } catch {
+      setNewsletterStatus("error");
+      setNewsletterMsg("Unable to subscribe right now. Please try again.");
     }
   };
 
   return (
-    <div className="space-y-24 pb-24 font-sans selection:bg-[#D4820A] selection:text-white">
-      {/* 🌟 Grand Architectural Hero Section */}
-      <section className="relative overflow-hidden bg-[#0A0F1D] text-white py-24 lg:py-32 px-4 sm:px-6 lg:px-8 border-b border-gray-900">
-        {/* Fine grid background representing structured premium layout */}
-        <div className="absolute inset-0 z-0 opacity-10 bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] [background-size:32px_32px]"></div>
-        
-        {/* Soft atmospheric gradient glow spots */}
-        <div className="absolute top-1/4 left-1/4 h-96 w-96 bg-teal-500/10 rounded-full blur-[120px] pointer-events-none"></div>
-        <div className="absolute bottom-1/4 right-1/4 h-96 w-96 bg-amber-500/10 rounded-full blur-[120px] pointer-events-none"></div>
-
-        <div className="max-w-7xl mx-auto relative z-10 flex flex-col lg:flex-row items-center justify-between gap-16">
-          {/* Hero Content Block */}
-          <div className="lg:w-7/12 space-y-8 text-left">
-            <div className="gsap-hero-badge inline-flex items-center gap-2 px-3 py-1 bg-white/5 border border-white/10 text-amber-200 rounded-full text-[10px] font-mono tracking-[0.2em] uppercase">
-              <Sparkles className="h-3 w-3 text-amber-400 animate-pulse" />
-              Fine Stationery & Living Essentials
-            </div>
-            
-            <h1 className="gsap-hero-title font-serif text-5xl sm:text-6xl lg:text-7xl font-extralight leading-[1.08] tracking-tight">
-              Curating Quality For <br/>
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-indigo-400 font-bold">Workstation & Everyday Living</span>
-            </h1>
-            
-            <p className="gsap-hero-desc text-gray-300 text-lg sm:text-xl font-light leading-relaxed max-w-2xl font-serif">
-              JANUZEN Global LLP is the parent organization behind trusted stationery and household brands. Through JA Stationery and Levra Essentials, we deliver quality stationery products, executive journals, home utilities, and dependable enterprise solutions with integrity, precision, and long-term reliability.
-            </p>
-
-            <div className="gsap-hero-btns flex flex-wrap gap-4 pt-4">
-              <button
-                onClick={() => onNavigate("stationery")}
-                className="group flex items-center gap-2.5 bg-[#D4820A] hover:bg-[#b56e07] text-white font-mono font-bold uppercase tracking-wider px-7 py-4 rounded-lg shadow-lg hover:shadow-amber-500/20 transition-all text-xs cursor-pointer"
-              >
-                Explore JA Stationery
-                <ArrowRight className="h-4 w-4 transform group-hover:translate-x-1.5 transition-transform" />
-              </button>
-              <button
-                onClick={() => onNavigate("levra")}
-                className="group flex items-center gap-2.5 bg-transparent border border-white/20 hover:border-indigo-400 hover:text-indigo-400 text-white font-mono font-bold uppercase tracking-wider px-7 py-4 rounded-lg transition-all text-xs cursor-pointer"
-              >
-                Explore Levra
-                <ArrowUpRight className="h-4 w-4 transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-              </button>
-            </div>
-
-            <p className="text-xs text-gray-400 font-light tracking-wide italic pt-2">
-              Serving workspaces and households with quality, transparency, and professional excellence.
-            </p>
+    <div ref={pageRef} className="bg-canvas text-ink">
+      {/* 1. Hero Section — Christmas Editorial Showcase or Standard Light-First Hero */}
+      <section
+        ref={heroRef}
+        className={`relative overflow-hidden border-b border-line ${
+          isChristmasHero
+            ? "bg-gradient-to-br from-surface via-surface to-xmas-gold-soft/55 dark:from-surface dark:via-surface dark:to-[#182936]"
+            : "bg-surface"
+        }`}
+      >
+        {/* Symmetrical Christmas light garland aligned precisely with the hero content width */}
+        {showDecorations && isChristmasHero && (
+          <div className="relative z-10 pt-0.5 text-ink">
+            <FestiveStringLights compact={true} />
           </div>
+        )}
 
-          {/* Hero Graphic Frame (Interactive Brand Hub Preview) */}
-          <div className="gsap-hero-frame lg:w-5/12 flex justify-center relative w-full max-w-lg lg:max-w-none">
-            {/* Ambient Colorful Neon Glow Behind the Asset */}
-            <div className="w-full h-full bg-gradient-to-tr from-amber-500/30 via-indigo-500/20 to-[#D4820A]/40 rounded-2xl absolute -rotate-2 scale-102 blur-2xl opacity-50 shadow-2xl"></div>
-            
-            <div className="w-full bg-[#111625]/90 border-2 border-amber-500/25 rounded-2xl p-6 md:p-8 shadow-2xl relative z-10 flex flex-col justify-between space-y-6 backdrop-blur-md overflow-hidden group">
-              
-              {/* Eye-catching Banner Header Accent */}
-              <div className="absolute top-0 right-0 bg-gradient-to-l from-amber-600 to-amber-500 text-black text-[9px] font-mono font-black py-1 px-3 rounded-bl-lg uppercase tracking-widest shadow-md">
-                DIRECT INVENTORY LIVE
-              </div>
+        {/* Subtle warm golden ambient glow accents & tiny floating sparkles (behind content) */}
+        {isChristmasHero && showDecorations && (
+          <>
+            <div
+              data-hero="accent"
+              aria-hidden="true"
+              className="pointer-events-none hidden lg:block absolute -top-12 right-16 h-44 w-44 rounded-full bg-xmas-gold/15 blur-3xl"
+            />
+            <div
+              data-hero="accent"
+              aria-hidden="true"
+              className="pointer-events-none hidden lg:block absolute bottom-6 left-10 h-32 w-32 rounded-full bg-xmas-green/10 blur-3xl"
+            />
+            <svg
+              data-hero="sparkle"
+              aria-hidden="true"
+              viewBox="0 0 20 20"
+              className="pointer-events-none hidden md:block absolute left-[44%] top-14 h-3 w-3 text-xmas-gold/75"
+              fill="currentColor"
+            >
+              <path d="M10 1L11.8 8.2L19 10L11.8 11.8L10 19L8.2 11.8L1 10L8.2 8.2L10 1Z" />
+            </svg>
+            <svg
+              data-hero="sparkle"
+              aria-hidden="true"
+              viewBox="0 0 20 20"
+              className="pointer-events-none hidden lg:block absolute right-10 bottom-16 h-3.5 w-3.5 text-xmas-gold/65"
+              fill="currentColor"
+            >
+              <path d="M10 1L11.8 8.2L19 10L11.8 11.8L10 19L8.2 11.8L1 10L8.2 8.2L10 1Z" />
+            </svg>
+          </>
+        )}
 
-              {/* The Majestic Generated Image Asset */}
-              <div className="relative w-full h-48 md:h-56 rounded-xl overflow-hidden border border-white/15 shadow-inner">
-                <ImageWithLoader 
-                  src="/januzen_hero_centerpiece_1782099432421.jpg" 
-                  alt="Januzen Global Sovereign Pieces" 
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 filter brightness-95 hover:brightness-105 animate-fade-in-up"
-                  containerClassName="w-full h-full"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent z-10"></div>
-                <div className="absolute bottom-3 left-4 right-4 flex justify-between items-end">
-                  <div>
-                    <span className="text-[9px] font-mono text-amber-300 uppercase tracking-widest font-black">Curated Collection</span>
-                    <h4 className="text-white text-sm font-serif font-semibold">Januzen Master Suite</h4>
-                  </div>
-                  <span className="text-[9px] text-amber-300 font-mono bg-amber-950/80 border border-amber-500/30 px-2 py-0.5 rounded-full uppercase">
-                    Authorized
-                  </span>
-                </div>
-              </div>
+        <div
+          className={`relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 ${
+            isChristmasHero && showDecorations
+              ? "pb-8 pt-2 sm:pb-12 sm:pt-5 lg:pb-16 lg:pt-8"
+              : "py-7 sm:py-12 lg:py-16"
+          }`}
+        >
+          <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12 md:gap-8 lg:gap-10">
+            <div className="space-y-4 sm:space-y-5 md:col-span-6 lg:col-span-5">
+              <p
+                data-hero="eyebrow"
+                className={`flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] ${
+                  isChristmasHero ? "text-xmas-red" : "text-primary"
+                }`}
+              >
+                {isChristmasHero && <Sparkles className="h-3.5 w-3.5 shrink-0 text-xmas-gold-deep" />}
+                <span>
+                  {isChristmasHero
+                    ? "Holiday Collection • 2026"
+                    : "Januzen Enterprises LLP • Official Store"}
+                </span>
+              </p>
 
-              <div className="space-y-4">
-                {/* Division 1 Line: JA Stationery */}
-                <div 
+              <h1 className="font-display text-[clamp(1.85rem,7.2vw,3.15rem)] font-extrabold leading-[1.09] tracking-[-0.02em] text-ink">
+                {isChristmasHero ? (
+                  <>
+                    <span data-hero="line" className="block overflow-hidden pb-[0.06em]">
+                      <span className="inline-flex flex-wrap gap-x-[0.26em]">
+                        <span data-hero="word" className="inline-block">Thoughtful</span>
+                        <span data-hero="word" className="inline-block">gifts</span>
+                      </span>
+                    </span>
+                    <span data-hero="line" className="block overflow-hidden pb-[0.06em]">
+                      <span className="inline-flex flex-wrap gap-x-[0.26em]">
+                        <span data-hero="word" className="inline-block">for</span>
+                        <span data-hero="word" className="inline-block">a</span>
+                        <span data-hero="word" className="inline-block">warmer</span>
+                      </span>
+                    </span>
+                    <span data-hero="line" className="block overflow-hidden pb-[0.08em]">
+                      <span className="inline-flex flex-wrap gap-x-[0.26em]">
+                        <span data-hero="word" className="inline-block xmas-hero-gradient-text">Christmas</span>
+                        <span data-hero="word" className="inline-block xmas-hero-gradient-text">season.</span>
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span data-hero="line" className="block overflow-hidden pb-[0.06em]">
+                      <span className="inline-flex flex-wrap gap-x-[0.26em]">
+                        <span data-hero="word" className="inline-block">Refined</span>
+                        <span data-hero="word" className="inline-block">essentials</span>
+                      </span>
+                    </span>
+                    <span data-hero="line" className="block overflow-hidden pb-[0.08em]">
+                      <span className="inline-flex flex-wrap gap-x-[0.26em]">
+                        <span data-hero="word" className="inline-block">for</span>
+                        <span data-hero="word" className="inline-block">desk</span>
+                        <span data-hero="word" className="inline-block">and</span>
+                        <span data-hero="word" className="inline-block">home.</span>
+                      </span>
+                    </span>
+                  </>
+                )}
+              </h1>
+
+              <p data-hero="desc" className="max-w-md text-[14.5px] sm:text-base leading-relaxed text-muted">
+                {isChristmasHero ? (
+                  <>
+                    Curated journals and desk tools from{" "}
+                    <strong className="font-semibold text-ink">JA Stationery</strong> and everyday picks from{" "}
+                    <strong className="font-semibold text-ink">Levra Essentials</strong> — wrapped with care and delivered across Hyderabad.
+                  </>
+                ) : (
+                  <>
+                    Shop thoughtfully crafted office stationery from{" "}
+                    <strong className="font-semibold text-ink">JA Stationery</strong> and dependable household goods from{" "}
+                    <strong className="font-semibold text-ink">Levra Essentials</strong> — delivered fast across Hyderabad and India.
+                  </>
+                )}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
+                <button
+                  data-hero="cta"
+                  type="button"
                   onClick={() => onNavigate("stationery")}
-                  className="flex items-center gap-4 p-3.5 rounded-xl bg-white/5 border border-white/5 hover:border-amber-500/30 hover:bg-amber-950/20 transition-all group cursor-pointer"
+                  className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg px-5 py-2.5 sm:px-6 sm:py-3 text-[13px] sm:text-sm font-semibold transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md whitespace-nowrap ${
+                    isChristmasHero
+                      ? "bg-xmas-red text-white hover:bg-xmas-red-hover"
+                      : "bg-primary text-primary-fg hover:bg-primary-hover"
+                  }`}
                 >
-                  <div className="h-10 w-10 text-amber-400 bg-amber-950/40 border border-amber-500/10 rounded-lg flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <JaStationeryLogo size={28} />
-                  </div>
-                  <div className="flex-grow">
-                    <h4 className="text-sm font-bold text-white flex items-center gap-1.5 group-hover:text-amber-300">
-                      JA Stationery
-                      <ArrowRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
-                    </h4>
-                    <p className="text-[11px] text-gray-300 mt-0.5 leading-relaxed font-serif">Fine premium writing instruments, archival planners & papers.</p>
-                  </div>
-                </div>
-
-                {/* Division 2 Line: Levra Essentials */}
-                <div 
+                  {isChristmasHero && <Gift className="h-4 w-4 shrink-0" />}
+                  <span>{isChristmasHero ? "Shop Holiday Gifts" : "Shop JA Stationery"}</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  data-hero="cta"
+                  type="button"
                   onClick={() => onNavigate("levra")}
-                  className="flex items-center gap-4 p-3.5 rounded-xl bg-white/5 border border-white/5 hover:border-indigo-500/30 hover:bg-indigo-950/20 transition-all group cursor-pointer"
+                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 sm:px-6 sm:py-3 text-[13px] sm:text-sm font-semibold text-ink transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/50 hover:bg-canvas whitespace-nowrap"
                 >
-                  <div className="h-10 w-10 text-indigo-400 bg-indigo-950/40 border border-indigo-500/10 rounded-lg flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <LevraLogo size={28} />
-                  </div>
-                  <div className="flex-grow">
-                    <h4 className="text-sm font-bold text-white flex items-center gap-1.5 group-hover:text-indigo-300">
-                      Levra Essentials
-                      <ArrowRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
-                    </h4>
-                    <p className="text-[11px] text-gray-300 mt-0.5 leading-relaxed font-serif">Everyday home, cleaning, kitchen & personal-use necessities.</p>
-                  </div>
-                </div>
+                  <span>Explore Levra</span>
+                </button>
               </div>
 
-              <div className="border-t border-white/5 pt-4 flex justify-between items-center text-[9px] font-mono text-gray-400 tracking-wide">
-                <span>ESTABLISHED 2024</span>
-                <span className="text-amber-500">* TRUSTED PORTAL *</span>
-                <span>HYDERABAD, TELANGANA</span>
+              <div className="grid grid-cols-3 gap-3 border-t border-line pt-4 sm:flex sm:flex-wrap sm:items-center sm:gap-6 sm:pt-5 text-[11px] sm:text-xs text-muted">
+                <div data-hero="stat">
+                  <span className="block font-display text-sm sm:text-lg font-bold text-ink tabular-nums">
+                    2 Divisions
+                  </span>
+                  <span className="block truncate">Stationery &amp; Home</span>
+                </div>
+                <div data-hero="stat">
+                  <span className="block font-display text-sm sm:text-lg font-bold text-ink tabular-nums">
+                    Free ₹1,000+
+                  </span>
+                  <span className="block truncate">Standard delivery</span>
+                </div>
+                <div data-hero="stat">
+                  <span className="block font-display text-sm sm:text-lg font-bold text-ink tabular-nums">
+                    GST Ready
+                  </span>
+                  <span className="block truncate">Digital invoices</span>
+                </div>
               </div>
+            </div>
+
+            <div className="relative md:col-span-6 lg:col-span-7">
+              <div
+                data-hero="media"
+                className="relative overflow-hidden rounded-2xl border border-line bg-surface-muted shadow-md"
+              >
+                <img
+                  src={isChristmasHero ? xmasHeroShowcase : heroShowcase}
+                  alt={
+                    isChristmasHero
+                      ? "JANUZEN Christmas stationery and wrapped gift boxes with evergreen branches and warm fairy lights"
+                      : "JA Stationery notebooks, brass pen, and Levra Essentials household goods"
+                  }
+                  className="aspect-[16/10] w-full object-cover object-center"
+                />
+                {isChristmasHero && showDecorations && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#182A3A]/35 to-transparent" />
+                )}
+              </div>
+
+              {isChristmasHero && showDecorations && (
+                <div
+                  data-hero="accent"
+                  className="hidden sm:flex absolute -bottom-3 -left-3 items-center gap-2 rounded-xl border border-xmas-gold/45 bg-surface px-3.5 py-2 shadow-md"
+                >
+                  <EvergreenSprig className="h-4 w-8" />
+                  <span className="text-xs font-semibold text-ink">Ready for Holiday Gifting</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
       </section>
 
-      {/* 🌌 FLUID BRAND TICKER SECTION */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-16 relative z-30">
-        <div className="bg-white/90 backdrop-blur-md border border-gray-200/80 rounded-2xl shadow-xl py-8 px-6 md:px-12">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-4 lg:divide-x divide-gray-200/80">
-            {[
-              { val: "21+", desc: "Years Audit Integrity", color: "text-amber-600" },
-              { val: "10k+", desc: "Vetted Corporate Orders", color: "text-indigo-600" },
-              { val: "2", desc: "Specialist Divisions", color: "text-amber-600" },
-              { val: "100%", desc: "Authorized Distribute Guarantee", color: "text-indigo-600" },
-            ].map((stat, i) => (
-              <div 
-                key={i} 
-                className="gsap-stat-box text-center px-4 cursor-pointer"
-                onMouseEnter={handleStatEnter}
-                onMouseLeave={handleStatLeave}
+      {/* 2. Delivery & Shopping Benefits Strip */}
+      <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div data-gsap="stagger-grid" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              icon: Truck,
+              title: "Fast Local Dispatch",
+              desc: "Free shipping on orders above ₹1,000 from Hyderabad.",
+            },
+            {
+              icon: ShieldCheck,
+              title: "Secure Payments",
+              desc: "UPI, cards, netbanking, and Cash on Delivery.",
+            },
+            {
+              icon: FileText,
+              title: "GST Tax Invoices",
+              desc: "Clean digital receipts ready for business accounts.",
+            },
+            {
+              icon: RotateCcw,
+              title: "Easy Support",
+              desc: "Direct help for replacements and bulk orders.",
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div
+                key={item.title}
+                className="flex items-start gap-3.5 rounded-xl border border-line bg-surface p-4"
               >
-                <span className={`gsap-stat-val inline-block font-serif text-3xl sm:text-4xl lg:text-5xl font-light ${stat.color}`}>{stat.val}</span>
-                <p className="text-[10px] text-gray-400 uppercase tracking-[0.15em] font-mono font-bold mt-2 leading-relaxed">{stat.desc}</p>
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                  <Icon className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold text-ink">{item.title}</h3>
+                  <p className="mt-0.5 text-xs leading-relaxed text-muted">{item.desc}</p>
+                </div>
               </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 3. Two Division Category Showcases (JA Stationery & Levra Essentials) */}
+      <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div data-gsap="section" className="mb-6 flex items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+              Shop by Division
+            </p>
+            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+              Two Focused Collections
+            </h2>
+          </div>
+        </div>
+
+        <div data-gsap="stagger-grid" className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          {/* JA Stationery Showcase */}
+          <button
+            type="button"
+            onClick={() => onNavigate("stationery")}
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-[0_12px_28px_rgba(24,42,58,0.08)] dark:hover:shadow-[0_12px_28px_rgba(0,0,0,0.34)]"
+          >
+            <div className="aspect-[16/10] w-full overflow-hidden bg-surface-muted">
+              <img
+                src={stationeryShowcase}
+                alt="JA Stationery hardcover journals, copy paper, and desk tools"
+                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+              />
+            </div>
+            <div className="flex flex-1 flex-col p-6">
+              <div className="flex items-center justify-between text-xs font-medium text-muted">
+                <span>Est. 2024</span>
+                {stationeryCount > 0 && (
+                  <span className="tabular-nums">{stationeryCount} products</span>
+                )}
+              </div>
+              <h3 className="mt-2 font-display text-2xl font-bold text-ink transition-colors group-hover:text-primary">
+                JA Stationery
+              </h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                Executive diaries, archival A4 paper, smooth writing instruments, and daily desk organizers for offices and students.
+              </p>
+              <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-primary">
+                <span>Browse JA Stationery</span>
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+              </span>
+            </div>
+          </button>
+
+          {/* Levra Essentials Showcase */}
+          <button
+            type="button"
+            onClick={() => onNavigate("levra")}
+            className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-[0_12px_28px_rgba(24,42,58,0.08)] dark:hover:shadow-[0_12px_28px_rgba(0,0,0,0.34)]"
+          >
+            <div className="aspect-[16/10] w-full overflow-hidden bg-surface-muted">
+              <img
+                src={levraShowcase}
+                alt="Levra Essentials bamboo cutting board, microfiber cloths, and glass dispenser"
+                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+              />
+            </div>
+            <div className="flex flex-1 flex-col p-6">
+              <div className="flex items-center justify-between text-xs font-medium text-muted">
+                <span>Est. 2025</span>
+                {levraCount > 0 && (
+                  <span className="tabular-nums">{levraCount} products</span>
+                )}
+              </div>
+              <h3 className="mt-2 font-display text-2xl font-bold text-ink transition-colors group-hover:text-primary">
+                Levra Essentials
+              </h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                Practical home &amp; kitchen essentials, durable cleaning cloths, and minimalist household supplies designed to last.
+              </p>
+              <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-primary">
+                <span>Browse Levra Essentials</span>
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+              </span>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {/* 3b. Dedicated Christmas Special Experience Section */}
+      {isChristmasMode && (
+        <div className="my-8">
+          <ChristmasPromoSection
+            products={allProducts}
+            onNavigate={onNavigate}
+            onAddToBag={onAddToBag}
+            wishlistProductIds={wishlistProductIds}
+            onToggleWishlist={handleToggle}
+            showDecorations={showDecorations}
+          />
+        </div>
+      )}
+
+      {/* 4. Featured Products */}
+      <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <div data-gsap="section" className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+              Handpicked
+            </p>
+            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+              Featured Products
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate("stationery")}
+            className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+          >
+            <span>View catalog</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+
+        {loadingCatalog && featured.length === 0 ? (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="h-80 animate-pulse rounded-xl border border-line bg-surface" />
             ))}
           </div>
+        ) : featured.length > 0 ? (
+          <div data-gsap="stagger-grid" className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {featured.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                isWishlisted={wishlistProductIds.includes(product.id)}
+                onToggleWishlist={onToggleWishlist ? handleToggle : undefined}
+                onAddToCart={onAddToBag}
+                onSelect={handleSelectProduct}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-line bg-surface p-10 text-center text-sm text-muted">
+            No products are currently featured. Explore JA Stationery or Levra Essentials to view available inventory.
+          </div>
+        )}
+      </section>
+
+      {/* 5. Promotional Banners */}
+      <section className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Primary Corporate Bulk Banner */}
+          <div data-gsap="banner" className="relative overflow-hidden rounded-2xl border border-line bg-surface lg:col-span-8">
+            <div className="grid grid-cols-1 md:grid-cols-12">
+              <div className="flex flex-col justify-center space-y-4 p-7 md:col-span-6 lg:p-9">
+                <p className="text-xs font-semibold uppercase tracking-wider text-accent">
+                  For Offices &amp; Teams
+                </p>
+                <h3 className="font-display text-2xl font-bold leading-tight text-ink">
+                  Bulk Corporate Supply with GST Billing
+                </h3>
+                <p className="text-sm leading-relaxed text-muted">
+                  Stock your workspace with notebooks, copier paper, and pantry essentials on scheduled delivery terms.
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("contact")}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-fg transition-colors hover:bg-primary-hover"
+                  >
+                    <span>Request a Quote</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="md:col-span-6">
+                <img
+                  src={corporateBulkBanner}
+                  alt="Modern bright office desk stocked with notebooks and paper reams"
+                  className="h-full min-h-[220px] w-full object-cover"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Secondary Accent Promo Card */}
+          <div className="flex flex-col justify-between rounded-2xl border border-accent/30 bg-accent-soft p-7 lg:col-span-4 lg:p-8">
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6612] dark:text-accent">
+                Free Delivery Offer
+              </p>
+              <h3 className="font-display text-2xl font-bold leading-tight text-ink">
+                Complimentary shipping on orders over ₹1,000.
+              </h3>
+              <p className="text-sm leading-relaxed text-muted">
+                Mix and match items from both JA Stationery and Levra Essentials in a single checkout.
+              </p>
+            </div>
+            <div className="pt-6">
+              <button
+                type="button"
+                onClick={() => onNavigate("levra")}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-ink px-5 py-2.5 text-sm font-semibold text-surface transition-opacity hover:opacity-90"
+              >
+                <span>Shop Essentials</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* 🏛️ SPECIALIST HOUSES: DIVISION SELECTORS */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-        <div className="text-center max-w-2xl mx-auto mb-16 space-y-4">
-          <span className="text-xs font-mono font-bold tracking-[0.25em] text-[#D4820A] block uppercase">Exclusive Operations</span>
-          <h2 className="font-serif text-4xl sm:text-5xl font-light text-current leading-tight">
-            Our Specialist <span className="italic font-normal">Houses</span>
+      {/* 6. Best Sellers */}
+      {bestSellers.length > 0 && (
+        <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+          {showDecorations && <HolidayStarDivider className="mb-8" />}
+          <div data-gsap="section" className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                Most Popular
+              </p>
+              <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+                Best Sellers
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("levra")}
+              className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+            >
+              <span>Shop Levra Essentials</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+          <div data-gsap="stagger-grid" className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {bestSellers.map((product) => (
+              <ProductCard
+                key={`best-${product.id}`}
+                product={product}
+                isWishlisted={wishlistProductIds.includes(product.id)}
+                onToggleWishlist={onToggleWishlist ? handleToggle : undefined}
+                onAddToCart={onAddToBag}
+                onSelect={handleSelectProduct}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 7. New Arrivals */}
+      {newArrivals.length > 0 && (
+        <section className="border-y border-line bg-surface">
+          <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+            <div data-gsap="section" className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                  Just Added
+                </p>
+                <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+                  New Arrivals
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate("stationery")}
+                className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+              >
+                <span>See all stationery</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+            <div data-gsap="stagger-grid" className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {newArrivals.map((product) => (
+                <ProductCard
+                  key={`new-${product.id}`}
+                  product={product}
+                  isWishlisted={wishlistProductIds.includes(product.id)}
+                  onToggleWishlist={onToggleWishlist ? handleToggle : undefined}
+                  onAddToCart={onAddToBag}
+                  onSelect={handleSelectProduct}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 8. Customer Trust Section */}
+      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
+        <div data-gsap="section" className="mb-8 text-center">
+          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+            Customer Trust
+          </p>
+          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+            Trusted by Teams and Homes
           </h2>
-          <div className="w-12 h-[2px] bg-amber-500 mx-auto"></div>
-          <p className="text-gray-500 text-sm max-w-lg mx-auto">
-            Governing fine-bound workstation inventories and quality home living essentials with strict standards of original delivery.
+          <p className="mx-auto mt-2 max-w-lg text-sm text-muted">
+            Reliable fulfillment, authentic products, and direct support from our Hyderabad team.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
-          {/* Card 1: JA Stationery */}
-          <div 
-            className="gsap-division-card bg-card-theme border-2 border-amber-500/20 rounded-2xl overflow-hidden shadow-md transition-all duration-300 flex flex-col justify-between group relative"
-            onMouseEnter={handleCard2Enter}
-            onMouseLeave={handleCard2Leave}
-          >
-            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-amber-400 to-[#D4820A]"></div>
-            
-            <div className="p-8 space-y-6">
-              <div className="flex justify-between items-start">
-                <div className="gsap-division-logo inline-flex h-16 w-16 text-amber-600 bg-amber-50 rounded-2xl items-center justify-center p-2.5 border border-amber-100 shadow-sm transition-all duration-300">
-                  <JaStationeryLogo size={56} />
+        <div data-gsap="stagger-grid" className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          {TESTIMONIALS.map((t) => (
+            <figure
+              key={t.name}
+              className="flex flex-col justify-between rounded-2xl border border-line bg-surface p-6"
+            >
+              <div>
+                <div className="mb-3 flex items-center gap-0.5 text-accent">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <Star key={star} className="h-4 w-4 fill-accent text-accent" />
+                  ))}
                 </div>
-                <span className="gsap-division-tag text-[9px] font-mono font-bold uppercase tracking-widest text-[#D4820A] bg-[#D4820A]/10 border border-[#D4820A]/20 px-2.5 py-1 rounded-full">
-                  Archival Premium
-                </span>
+                <blockquote className="text-sm leading-relaxed text-ink">
+                  “{t.quote}”
+                </blockquote>
               </div>
-
-              <div className="space-y-2">
-                <span className="text-[10px] font-mono tracking-widest text-amber-600 uppercase font-black block">Fine Writing & Archives</span>
-                <h3 className="font-serif text-2xl font-regular tracking-tight text-slate-900 transition-colors">JA Stationery</h3>
-              </div>
-
-              <p className="text-gray-500 text-sm leading-relaxed font-serif">
-                Curating magnificent desktop and journaling supplies, pristine high-GSM drawing reams, leather archives, and brass-fitted calligraphic items. Built to supply corporate spaces, architects, and designers with refined materials.
-              </p>
-
-              <div className="flex flex-wrap gap-2 pt-2">
-                {["Fine Stationery", "Drawing Reams", "Leather Notebooks", "Studio Pens"].map((tag) => (
-                  <span key={tag} className="text-[10px] font-sans font-bold border border-amber-100 bg-amber-50/50 text-amber-800 px-3 py-1 rounded-full">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="px-8 pb-8">
-              <button
-                onClick={() => onNavigate("stationery")}
-                className="w-full py-4 px-6 bg-[#D4820A] hover:bg-[#b56e07] text-white font-mono text-xs font-bold uppercase tracking-wider rounded-lg flex items-center justify-center gap-3 transition-colors cursor-pointer shadow-md hover:shadow-amber-500/25 active:scale-98"
-              >
-                Enter Stationery Division
-                <ArrowRight className="gsap-division-arrow h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Card 2: Levra */}
-          <div 
-            className="gsap-division-card bg-card-theme border-2 border-indigo-500/20 rounded-2xl overflow-hidden shadow-md transition-all duration-300 flex flex-col justify-between group relative"
-            onMouseEnter={handleCard3Enter}
-            onMouseLeave={handleCard3Leave}
-          >
-            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-purple-400 to-[#6366F1]"></div>
-            
-            <div className="p-8 space-y-6">
-              <div className="flex justify-between items-start">
-                <div className="gsap-division-logo inline-flex h-16 w-16 text-indigo-600 bg-indigo-50 rounded-2xl items-center justify-center p-2.5 border border-indigo-100 shadow-sm transition-all duration-300">
-                  <LevraLogo size={56} />
-                </div>
-                <span className="gsap-division-tag text-[9px] font-mono font-bold uppercase tracking-widest text-[#6366F1] bg-[#6366F1]/10 border border-[#6366F1]/20 px-2.5 py-1 rounded-full">
-                  Everyday Quality
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <span className="text-[10px] font-mono tracking-widest text-indigo-600 uppercase font-black block">Home & Household Essentials</span>
-                <h3 className="font-serif text-2xl font-regular tracking-tight text-slate-900 transition-colors">Levra</h3>
-              </div>
-
-              <p className="text-gray-500 text-sm leading-relaxed font-serif">
-                Offering high-caliber everyday items, bio-friendly cleaning agents, kitchen tools, and refined personal daily necessities. Designed to streamline your household chores and enhance modern living spaces.
-              </p>
-
-              <div className="flex flex-wrap gap-2 pt-2">
-                {["Home Essentials", "Cleaning Supplies", "Kitchen Essentials", "Personal Care"].map((tag) => (
-                  <span key={tag} className="text-[10px] font-sans font-bold border border-indigo-100 bg-indigo-50/50 text-indigo-800 px-3 py-1 rounded-full">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="px-8 pb-8">
-              <button
-                onClick={() => onNavigate("levra")}
-                className="w-full py-4 px-6 bg-[#6366F1] hover:bg-[#4F46E5] text-white font-mono text-xs font-bold uppercase tracking-wider rounded-lg flex items-center justify-center gap-3 transition-colors cursor-pointer shadow-md hover:shadow-indigo-500/25 active:scale-98"
-              >
-                Enter Levra Division
-                <ArrowRight className="gsap-division-arrow h-4 w-4" />
-              </button>
-            </div>
-          </div>
+              <figcaption className="mt-5 border-t border-line pt-4">
+                <p className="font-display text-sm font-bold text-ink">{t.name}</p>
+                <p className="text-xs text-muted">{t.role}</p>
+              </figcaption>
+            </figure>
+          ))}
         </div>
       </section>
 
-      {/* 🛍️ GALERIE DE COUTURE: THE CRAWLER DISCOVERY */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-12 border-b border-gray-200 pb-6">
-          <div className="space-y-2">
-            <span className="text-xs font-mono font-bold tracking-[0.15em] text-[#D4820A] uppercase block">Admin's Signature Choice</span>
-            <h2 className="font-serif text-4xl font-light">Featured <span className="italic font-normal">Discoveries</span></h2>
-          </div>
-          <span className="text-[10px] font-mono font-bold tracking-[0.2em] text-current uppercase border border-current/25 px-4 py-2 rounded-md bg-transparent">
-            Curated Stock Catalogue
-          </span>
-        </div>
-
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8">
-          {featuredProducts.length === 0 ? (
-            [...Array(4)].map((_, i) => (
-              <ProductCardSkeleton key={i} />
-            ))
-          ) : (
-            featuredProducts.slice(0, 4).map((product) => {
-              const shopBadge = product.shop === "stationery" ? "bg-amber-50 text-amber-800 border-amber-100" : "bg-indigo-50 text-indigo-800 border-indigo-100";
-              const btnTheme = product.shop === "stationery" ? "bg-[#D4820A] hover:bg-[#b56e07]" : "bg-[#6366F1] hover:bg-[#4F46E5]";
-              
-              const isWishlisted = wishlistProductIds.includes(product.id);
-              const isOutOfStock = (product.stockQuantity ?? product.stock) === 0;
-              const isLowStock = !isOutOfStock && (product.stockQuantity ?? product.stock) <= (product.lowStockThreshold ?? 5);
-              const stockVal = product.stockQuantity ?? product.stock;
-
-              // Local copy sharing status tracking
-              const isCopied = copiedId === product.id;
-              const handleShareLink = (e: React.MouseEvent) => {
-                e.stopPropagation();
-                const shareUrl = `${window.location.origin}${window.location.pathname}?product=${product.id}`;
-                navigator.clipboard.writeText(shareUrl).then(() => {
-                  setCopiedId(product.id);
-                  setTimeout(() => setCopiedId(null), 2000);
-                });
-              };
-
-              return (
-                <div 
-                  key={product.id} 
-                  className="gsap-product-tile bg-card-theme border rounded-xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between relative group/tile"
-                  onMouseEnter={handleProductCardEnter}
-                  onMouseLeave={handleProductCardLeave}
-                >
-                  <div className="relative overflow-hidden group/img">
-                    <ImageWithLoader
-                      src={product.image}
-                      alt={product.name}
-                      className="w-full h-56"
-                      containerClassName="gsap-product-img w-full h-56"
-                    />
-                    <span className={`gsap-product-badge absolute top-4 left-4 text-[9px] font-mono font-bold tracking-wider uppercase px-3 py-1 rounded-full border shadow-sm ${shopBadge}`}>
-                      {product.shop === "stationery" ? "🖋️ JA Stationery" : "✨ Levra"}
-                    </span>
-
-                    {/* Integrated Heart Toggle & Share controls over image card */}
-                    <div className="absolute top-4 right-4 flex flex-col gap-2 z-10 opacity-100 sm:opacity-0 sm:group-hover/tile:opacity-100 transition-opacity">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (onToggleWishlist) onToggleWishlist(product.id, product.shop);
-                        }}
-                        onMouseEnter={handleActionBtnEnter}
-                        onMouseLeave={handleActionBtnLeave}
-                        className="h-8 w-8 rounded-full flex items-center justify-center border transition-all cursor-pointer action-btn-override wishlist-btn-override bg-white/90 backdrop-blur-sm"
-                        title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-                      >
-                        <Heart className={`h-4.5 w-4.5 transition-colors ${isWishlisted ? "fill-red-600 stroke-red-600" : ""}`} />
-                      </button>
-
-                      <button
-                        onClick={handleShareLink}
-                        onMouseEnter={handleActionBtnEnter}
-                        onMouseLeave={handleActionBtnLeave}
-                        className="h-8 w-8 rounded-full flex items-center justify-center border transition-all cursor-pointer action-btn-override bg-white/90 backdrop-blur-sm"
-                        title="Copy product link"
-                      >
-                        {isCopied ? (
-                          <Check className="h-4 w-4 text-teal-600" />
-                        ) : (
-                          <Share2 className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-
-                    {isOutOfStock && (
-                      <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
-                        <span className="text-xs font-mono font-bold text-red-600 uppercase border border-red-300 px-3 py-1.5 rounded-md bg-white">
-                          Sold Out
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  
-                  <div className="p-5 flex-grow flex flex-col justify-between space-y-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-gray-400 uppercase font-mono tracking-widest block">{product.category}</span>
-                        {isLowStock && (
-                          <span className="text-[8px] font-mono font-bold uppercase text-amber-600 bg-amber-50 border border-amber-200 px-1.5 rounded">
-                            Only {stockVal} Left
-                          </span>
-                        )}
-                      </div>
-                      <h4
-                        onClick={() => onNavigate("product-detail", { productId: product.id })}
-                        className="font-serif text-lg font-bold text-current cursor-pointer hover:text-teal-600 hover:underline transition-all line-clamp-1"
-                        title={product.name}
-                      >
-                        {product.name}
-                      </h4>
-                      <p className="text-xs text-gray-400 font-sans line-clamp-2 leading-relaxed">{product.description}</p>
-                    </div>
-
-                    <div className="pt-4 border-t border-gray-100 flex items-center justify-between">
-                      <span className="font-mono text-base font-bold">₹{product.price.toFixed(2)}</span>
-                      <button
-                        onClick={() => onAddToBag(product)}
-                        disabled={isOutOfStock}
-                        className={`gsap-product-btn text-white text-[10px] font-mono font-bold uppercase tracking-wider py-2 px-4 rounded-lg transition-colors cursor-pointer ${
-                          isOutOfStock 
-                            ? "bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed" 
-                            : btnTheme
-                        }`}
-                      >
-                        {isOutOfStock ? "Out of Stock" : "Add to Bag"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      {/* 💬 TESTIMONIALS: JOURNAL FORMAT WITH INFINITE SCROLL */}
-      <section className="bg-gradient-to-b from-transparent to-black/5 py-24 border-y border-gray-200 overflow-hidden relative">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-16">
-          <div className="text-center max-w-2xl mx-auto space-y-3">
-            <span className="text-xs font-mono font-bold tracking-[0.25em] text-[#D4820A] block uppercase">Our Voice Community</span>
-            <h2 className="font-serif text-4xl font-light">Vouched for by <span className="italic font-normal">Our Members</span></h2>
-            <p className="text-gray-500 text-sm">Real experiences shared by corporate partners and community members across our medical, stationery, and everyday divisions.</p>
-          </div>
-        </div>
-
-        {/* Seamless Infinite Scrolling Track */}
-        <div className="relative w-full overflow-hidden select-none py-4">
-          {testimonialsLoading ? (
-            <div className="max-w-7xl mx-auto px-4 grid md:grid-cols-3 gap-6 animate-pulse">
-              {[...Array(3)].map((_, i) => (
-                <TestimonialSkeleton key={i} />
-              ))}
+      {/* 9. Newsletter Signup Strip */}
+      <section data-gsap="banner" className="mx-auto max-w-7xl px-4 pb-6 sm:px-6 lg:px-8">
+        <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-line bg-surface p-7 sm:p-9 lg:flex-row lg:items-center">
+          <div className="max-w-lg space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
+              <Mail className="h-3.5 w-3.5" />
+              <span>Stay Updated</span>
             </div>
-          ) : (
-            <div className="flex w-max gap-8 animate-fade-in-up">
-              {/* Track 1 */}
-              <div className="animate-testimonial-marquee flex gap-8 whitespace-normal shrink-0">
-                {communityVoices.map((t, idx) => (
-                  <div 
-                    key={`track1-${idx}`} 
-                    className="w-[360px] md:w-[400px] shrink-0 bg-card-theme p-8 rounded-xl border border-stone-200/80 dark:border-slate-800/80 shadow-md relative space-y-6 flex flex-col justify-between hover:border-amber-500/50 dark:hover:border-amber-500/50 hover:shadow-lg transition-all duration-300"
-                  >
-                    <div className="space-y-4">
-                      <div className="text-[#D4820A] fill-current opacity-30">
-                        <Quote className="h-7 w-7 transform -scale-x-100" />
-                      </div>
-                      <p className="text-gray-600 dark:text-gray-300 text-sm font-serif leading-relaxed italic">
-                        "{t.text}"
-                      </p>
-                    </div>
-
-                    <div className="pt-6 border-t border-stone-100 dark:border-slate-800 flex items-center gap-4">
-                      <div className={`h-10 w-10 rounded-full flex items-center justify-center font-bold text-xs uppercase shrink-0 border ${t.color}`}>
-                        {t.avatar}
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-bold text-gray-950 dark:text-white">{t.author}</h4>
-                        <p className="text-[10px] text-gray-400 font-mono mt-0.5">{t.role}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Track 2 (Identical Duplicate) */}
-              <div className="animate-testimonial-marquee flex gap-8 whitespace-normal shrink-0" aria-hidden="true">
-                {communityVoices.map((t, idx) => (
-                  <div 
-                    key={`track2-${idx}`} 
-                    className="w-[360px] md:w-[400px] shrink-0 bg-card-theme p-8 rounded-xl border border-stone-200/80 dark:border-slate-800/80 shadow-md relative space-y-6 flex flex-col justify-between hover:border-amber-500/50 dark:hover:border-amber-500/50 hover:shadow-lg transition-all duration-300"
-                  >
-                    <div className="space-y-4">
-                      <div className="text-[#D4820A] fill-current opacity-30">
-                        <Quote className="h-7 w-7 transform -scale-x-100" />
-                      </div>
-                      <p className="text-gray-600 dark:text-gray-300 text-sm font-serif leading-relaxed italic">
-                        "{t.text}"
-                      </p>
-                    </div>
-
-                    <div className="pt-6 border-t border-stone-100 dark:border-slate-800 flex items-center gap-4">
-                      <div className={`h-10 w-10 rounded-full flex items-center justify-center font-bold text-xs uppercase shrink-0 border ${t.color}`}>
-                        {t.avatar}
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-bold text-gray-950 dark:text-white">{t.author}</h4>
-                        <p className="text-[10px] text-gray-400 font-mono mt-0.5">{t.role}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 📨 MASTER CORRESPONDENCE: NEWSLETTER REGISTER */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-[#0D1F34] text-white p-8 md:p-16 rounded-2xl flex flex-col lg:flex-row items-center justify-between gap-12 border border-blue-900/60 relative overflow-hidden shadow-2xl">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/10 rounded-full blur-[100px] pointer-events-none"></div>
-          
-          <div className="space-y-4 max-w-xl text-left">
-            <span className="text-[10px] font-mono tracking-[0.25em] text-amber-300 uppercase block font-bold">Priority Correspondence List</span>
-            <h3 className="font-serif text-3xl sm:text-4xl font-light tracking-tight leading-none text-white">
-              Stay Informed of <span className="italic">Vital Inventories</span>
+            <h3 className="font-display text-xl font-bold text-ink sm:text-2xl">
+              Get notified on new releases and seasonal offers.
             </h3>
-            <p className="text-gray-300 text-xs sm:text-sm font-light leading-relaxed">
-              Register your workspace to receive instantaneous telemetry when scarce medical formulations or specialized fine studio papers are replenished.
+            <p className="text-sm text-muted">
+              No spam — just occasional updates from JA Stationery and Levra Essentials.
             </p>
           </div>
 
-          <div className="w-full lg:w-auto shrink-0 flex flex-col space-y-3">
-            <form onSubmit={handleSubscribe} className="flex flex-col sm:flex-row gap-3">
+          <form onSubmit={handleNewsletterSubmit} className="w-full max-w-md">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <input
                 type="email"
                 required
-                placeholder="Enter corporate email..."
-                value={newsEmail}
-                onChange={(e) => setNewsEmail(e.target.value)}
-                className="w-full sm:w-72 bg-black/40 text-white placeholder-gray-500 border border-white/20 focus:border-amber-400 rounded-lg px-4 py-3.5 text-xs font-mono focus:outline-none transition-all"
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
+                placeholder="you@company.com"
+                className="h-11 flex-1 rounded-lg border border-line bg-canvas px-4 text-sm text-ink placeholder:text-muted focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-primary/15"
               />
               <button
                 type="submit"
-                className="bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold uppercase tracking-wider px-6 py-3.5 rounded-lg transition-all flex items-center justify-center gap-2 text-xs cursor-pointer shadow-md"
+                disabled={newsletterStatus === "loading"}
+                className="h-11 shrink-0 cursor-pointer rounded-lg bg-primary px-5 text-sm font-semibold text-primary-fg transition-colors hover:bg-primary-hover disabled:opacity-60"
               >
-                <Inbox className="h-4 w-4" />
-                Register Desk
+                {newsletterStatus === "loading" ? "Saving…" : "Subscribe"}
               </button>
-            </form>
-            
-            {successMsg && (
-              <p className="text-xs text-emerald-400 font-mono italic animate-pulse">{successMsg}</p>
-            )}
-            {errorMsg && (
-              <p className="text-xs text-rose-450 font-mono italic animate-pulse">{errorMsg}</p>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* 🏢 CORPORATE DIRECTORY & GUARANTEES */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-gray-200/60 pt-16">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-left text-sm">
-          <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <JanuzenLogo size={40} className="rounded-lg shadow-sm" />
-              <span className="font-serif text-lg font-bold tracking-widest text-[#0D1B2A]">JANUZEN</span>
             </div>
-            <p className="text-xs text-gray-500 leading-relaxed font-serif">
-              <strong>Januzen Global LLP</strong>, founded by <strong>Vinuthan Reddy Kongara</strong>, coordinates premier, verified physical standards in fine workstation archives and everyday living essentials.
-            </p>
-            <p className="text-[10px] text-gray-400 font-mono">
-              HQ: P.No- P-12, Mahadevpuram, Gajularamaram, Hyderabad, Telangana 500055.
-            </p>
-          </div>
-
-          <div>
-            <h4 className="text-[10px] font-mono font-bold uppercase tracking-widest text-current mb-4">JA Stationery (Est. Sept 2024)</h4>
-            <ul className="space-y-2.5 text-xs text-gray-500 font-serif">
-              <li>📞 Order Desk: 09666588553</li>
-              <li>📍 Phase-2, Pno 46 street no 5, Samskruthi Avenues Rd., Dwaraka Nagar, Gajularamaram, Hyderabad, Telangana 500117</li>
-              <li>🕒 Estd: Sept 10th, 2024</li>
-            </ul>
-          </div>
-
-          <div>
-            <h4 className="text-[10px] font-mono font-bold uppercase tracking-widest text-current mb-4">Levra Essentials (Est. March 2025)</h4>
-            <ul className="space-y-2.5 text-xs text-gray-500 font-serif">
-              <li>📞 Living Desk: 09666588553</li>
-              <li>📍 P.No- P-12, Mahadevpuram, Gajularamaram, Hyderabad, Telangana 500055</li>
-              <li>🕒 Estd: March 2nd, 2025</li>
-            </ul>
-          </div>
-
-          <div className="space-y-4">
-            <h4 className="text-[10px] font-mono font-bold uppercase tracking-widest text-current mb-4">Sovereign Assurances</h4>
-            <div className="space-y-3 font-mono text-[10px] text-gray-500">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                <span>Quality Audit Licensed</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Truck className="h-4 w-4 text-amber-500" />
-                <span>Free Insured Courier &gt;₹1000</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-cyan-500" />
-                <span>Immediate 24H Dispatch</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="border-t border-gray-100 py-10 text-center text-[10px] text-gray-400 font-mono tracking-wide mt-12">
-          © {new Date().getFullYear()} Januzen Global LLP — ALL CORRESPONDENCES SECURED UNDER CORPORATE REGISTRY. HYDERABAD, INDIA.
+            {newsletterMsg && (
+              <p
+                className={`mt-2 flex items-center gap-1.5 text-xs font-medium ${
+                  newsletterStatus === "success" ? "text-success" : "text-sale"
+                }`}
+              >
+                {newsletterStatus === "success" && <CheckCircle2 className="h-3.5 w-3.5" />}
+                {newsletterMsg}
+              </p>
+            )}
+          </form>
         </div>
       </section>
     </div>

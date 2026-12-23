@@ -5,6 +5,7 @@ import {
   Phone, ShieldCheck, Map as MapIcon, Loader2, RefreshCw, ChevronRight
 } from "lucide-react";
 import { Order } from "../types";
+import { isRateLimited, markRateLimited, SAFE_SOCKET_OPTIONS } from "../lib/apiCache";
 
 // Helper function to calculate distance using Haversine formula
 function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -123,7 +124,7 @@ function PureLeafletMap({ dLat, dLng, cLat, cLng, routeCoords, driverName, custo
         const driverIconHtml = `
           <div class="relative flex items-center justify-center">
             <span class="absolute inline-flex h-8 w-8 rounded-full bg-teal-400 opacity-75 animate-ping"></span>
-            <div class="relative h-6 w-6 rounded-full bg-[#0F9B8E] text-white flex items-center justify-center shadow-md border-2 border-white">
+            <div class="relative h-6 w-6 rounded-full bg-[#245B7A] text-white flex items-center justify-center shadow-md border-2 border-white">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bike"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-2.5-3 3-3.5h3.5l1.5 3.5"/></svg>
             </div>
           </div>
@@ -148,7 +149,7 @@ function PureLeafletMap({ dLat, dLng, cLat, cLng, routeCoords, driverName, custo
         // Polyline
         if (routeCoords && routeCoords.length > 0) {
           const polyline = L.polyline(routeCoords, {
-            color: "#0F9B8E",
+            color: "#245B7A",
             weight: 4,
             opacity: 0.8,
             dashArray: status === "accepted" ? "5, 10" : undefined
@@ -199,7 +200,7 @@ function PureLeafletMap({ dLat, dLng, cLat, cLng, routeCoords, driverName, custo
       }
       if (routeCoords && routeCoords.length > 0) {
         const polyline = L.polyline(routeCoords, {
-          color: "#0F9B8E",
+          color: "#245B7A",
           weight: 4,
           opacity: 0.8,
           dashArray: status === "accepted" ? "5, 10" : undefined
@@ -227,11 +228,24 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
 
   const socketRef = React.useRef<any>(null);
 
+  const currentUserId = currentUser?.id || null;
+  const pollPausedRef = React.useRef(false);
+
   // Load the active order (placed, dispatched, out_for_delivery)
   const fetchActiveOrder = React.useCallback(async () => {
-    if (!currentUser) return;
+    if (!currentUserId || pollPausedRef.current || isRateLimited()) return;
+    if (typeof document !== "undefined" && document.hidden) return;
     try {
       const res = await fetch("/api/orders");
+      if (res.status === 429) {
+        markRateLimited(60_000);
+        pollPausedRef.current = true;
+        return;
+      }
+      if (res.status === 401 || res.status === 403) {
+        pollPausedRef.current = true;
+        return;
+      }
       if (res.ok) {
         const data: Order[] = await res.json();
         const active = data.find(o => 
@@ -242,14 +256,16 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
     } catch (err) {
       console.error("Error fetching active order:", err);
     }
-  }, [currentUser]);
+  }, [currentUserId]);
 
-  // Initial fetch of active order and setup intervals
+  // Initial fetch of active order and polite 60s visible-tab polling
   React.useEffect(() => {
+    pollPausedRef.current = false;
     fetchActiveOrder();
-    const orderInterval = setInterval(fetchActiveOrder, 5000);
+    if (!currentUserId) return;
+    const orderInterval = setInterval(fetchActiveOrder, 60_000);
     return () => clearInterval(orderInterval);
-  }, [fetchActiveOrder]);
+  }, [currentUserId, fetchActiveOrder]);
 
   // Fetch tracking data from REST API once active order is found
   const fetchTracking = React.useCallback(async (quiet = false) => {
@@ -286,8 +302,8 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
       return;
     }
 
-    // Connect to Socket.IO Server
-    const socket: Socket = io();
+    // Connect to Socket.IO Server with bounded retries
+    const socket: Socket = io(SAFE_SOCKET_OPTIONS);
     socketRef.current = socket;
 
     socket.on("connect", () => {
@@ -428,7 +444,7 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
             <div className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
             <div>
               <p className="text-[10px] font-mono font-bold text-gray-400 tracking-wider uppercase">Active Live Shipment Delivery</p>
-              <h4 className="text-xs font-mono font-bold text-[#0D1B2A]">{activeOrder.orderId}</h4>
+              <h4 className="text-xs font-mono font-bold text-[#182A3A]">{activeOrder.orderId}</h4>
             </div>
           </div>
           <span className="text-[9px] font-mono font-extrabold uppercase bg-indigo-50 text-indigo-700 border border-indigo-100 px-2 py-0.5 rounded-full">
@@ -441,7 +457,7 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-full bg-indigo-50 border flex items-center justify-center text-indigo-600">
               {isDriverMoving ? (
-                <Bike className="h-5 w-5 animate-bounce text-[#0F9B8E]" />
+                <Bike className="h-5 w-5 animate-bounce text-[#245B7A]" />
               ) : (
                 <Clock className="h-5 w-5 text-amber-600 animate-pulse" />
               )}
@@ -458,7 +474,7 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
           <button
             onClick={() => setMapOpen(true)}
             style={{ cursor: "pointer" }}
-            className="flex items-center gap-1.5 px-3 py-2 bg-[#0F9B8E] hover:bg-[#0C7C72] text-white text-xs font-bold font-sans uppercase rounded-xl shadow-sm transition-all"
+            className="flex items-center gap-1.5 px-3 py-2 bg-[#245B7A] hover:bg-[#1D4C66] text-white text-xs font-bold font-sans uppercase rounded-xl shadow-sm transition-all"
           >
             <MapIcon className="h-3.5 w-3.5" />
             Live Map
@@ -474,7 +490,7 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
           </div>
           <div className="h-1.5 w-full bg-gray-100 rounded-full overflow-hidden relative border border-gray-50">
             <div 
-              className="h-full bg-gradient-to-r from-[#0F9B8E] to-emerald-500 transition-all duration-1000"
+              className="h-full bg-gradient-to-r from-[#245B7A] to-emerald-500 transition-all duration-1000"
               style={{
                 width: 
                   activeOrder.status === "placed" ? "15%" :
@@ -551,8 +567,8 @@ export default function PersistentDeliveryWidget({ currentUser, onNavigate }: Pe
               <div className="space-y-6">
                 <div className="flex justify-between items-start">
                   <div>
-                    <span className="text-[9px] uppercase tracking-widest text-[#D4820A] font-mono font-bold">LIVE TELEMETRY</span>
-                    <h2 className="font-serif text-xl font-bold text-[#0D1B2A] mt-0.5">Order Tracking</h2>
+                    <span className="text-[9px] uppercase tracking-widest text-[#E5A63B] font-mono font-bold">LIVE TELEMETRY</span>
+                    <h2 className="font-serif text-xl font-bold text-[#182A3A] mt-0.5">Order Tracking</h2>
                   </div>
                   <button
                     onClick={() => setMapOpen(false)}

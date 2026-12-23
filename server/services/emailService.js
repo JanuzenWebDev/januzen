@@ -48,7 +48,7 @@ function getBrandedEnvelope(
       <div style="background: ${headerColor}; padding: 24px; text-align: center;">
         <span style="background: rgba(255,255,255,0.15); color: #FFFFFF; font-size: 10px; font-family: monospace; font-weight: bold; padding: 4px 10px; border-radius: 20px; letter-spacing: 1px; display: inline-block; margin-bottom: 8px;">${badgeText}</span>
         <h1 style="color: white; margin: 0; font-size: 24px; letter-spacing: 1px; font-weight: 800;">JANUZEN Global LLP</h1>
-        <p style="color: #A7F3D0; margin: 4px 0 0 0; font-size: 12px;">Nuthan Medicals & JA Stationery Division</p>
+        <p style="color: #A7F3D0; margin: 4px 0 0 0; font-size: 12px;">JA Stationery & Levra Division</p>
       </div>
 
       <!-- Main Body -->
@@ -63,8 +63,8 @@ function getBrandedEnvelope(
 
       <!-- Footer -->
       <div style="background: #F8FAFC; padding: 16px; text-align: center; color: #64748B; font-size: 11px; border-top: 1px solid #E2E8F0;">
-        <strong>JANUZEN Global LLP</strong> | Nuthan Medicals & JA Stationery | <a href="https://januzen.in" style="color: #0F6E56; text-decoration: none;">januzen.in</a><br/>
-        <span style="font-size: 10px; color: #94A3B8;">Gajularamaram, Hyderabad, Telangana — Corporate Facility & Healthcare Logistics</span>
+        <strong>Januzen LLP</strong> | JA Stationery &amp; Levra Essentials | <a href="https://januzen.in" style="color: #245B7A; text-decoration: none;">januzen.in</a><br/>
+        <span style="font-size: 10px; color: #94A3B8;">Gajularamaram, Hyderabad, Telangana — Stationery &amp; Everyday Essentials Logistics</span>
       </div>
     </div>
   `;
@@ -120,11 +120,11 @@ export const EmailService = {
       <p>We are absolutely thrilled to welcome you to the JANUZEN family!</p>
       <p>Your account has been successfully registered. You now have full access to our premium services:</p>
       <ul style="color: #475569; font-size: 14px; padding-left: 20px; line-height: 1.6;">
-        <li>🏥 <strong>Nuthan Medicals:</strong> Certified standard healthcare dispatches and prescription refills.</li>
         <li>📝 <strong>JA Stationery:</strong> High-opacity copypaper and certified standard office supplies.</li>
+        <li>🏡 <strong>Levra Essentials:</strong> Everyday home and living products delivered right to your door.</li>
         <li>⚡ <strong>Zero-Emissions Logistics:</strong> Enjoy lightning-fast local dispatches tracked in real-time.</li>
       </ul>
-      <p>Log in to your account anytime to track your orders, manage prescriptions, or explore new products.</p>
+      <p>Log in to your account anytime to track your orders, manage your wishlist, or explore new products.</p>
     `;
     const htmlContent = getBrandedEnvelope(title, bodyHtml, "WELCOME TO JANUZEN", "#0F6E56", "#10B981");
     await this.sendEmail({

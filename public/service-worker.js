@@ -1,9 +1,11 @@
 // JANUZEN PWA Service Worker (Standard Open-Standards Web Push API)
-const CACHE_VERSION = "v3.2.0-prod";
+const CACHE_VERSION = "v3.3.0-prod";
 const CACHE_NAME = `januzen-cache-${CACHE_VERSION}`;
+const IS_DEV_HOST =
+  self.location.hostname === "localhost" ||
+  self.location.hostname === "127.0.0.1" ||
+  self.location.hostname.includes("ais-dev-");
 const ASSETS_TO_CACHE = [
-  "/",
-  "/index.html",
   "/manifest.json",
   "/logo.png",
   "/badge.png",
@@ -15,7 +17,9 @@ const ASSETS_TO_CACHE = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     Promise.all([
-      caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE).catch(() => {})),
+      IS_DEV_HOST
+        ? Promise.resolve()
+        : caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE).catch(() => {})),
       self.skipWaiting()
     ])
   );
@@ -200,8 +204,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Do not intercept API calls or SSE streams
-  if (url.pathname.startsWith("/api/")) {
+  // Do not intercept API calls, SSE streams, Socket.IO, or Vite dev modules
+  if (
+    IS_DEV_HOST ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/socket.io/") ||
+    url.pathname.startsWith("/@vite") ||
+    url.pathname.startsWith("/@react-refresh") ||
+    url.pathname.startsWith("/src/") ||
+    url.pathname.startsWith("/node_modules/")
+  ) {
     return;
   }
 

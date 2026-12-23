@@ -133,8 +133,8 @@ export default function PushAdvertisementsPanel({ token }: { token: string | nul
     <div className="space-y-6">
       {/* Header Panel */}
       <div className="bg-white border border-gray-150 p-6 rounded-2xl shadow-sm">
-        <span className="text-xs font-mono uppercase tracking-widest text-[#D4820A] font-bold">PUSH MARKETING SYSTEM</span>
-        <h2 className="font-serif text-xl font-black text-[#0D1B2A] mt-1">Push Notification Advertisement System</h2>
+        <span className="text-xs font-mono uppercase tracking-widest text-[#E5A63B] font-bold">PUSH MARKETING SYSTEM</span>
+        <h2 className="font-serif text-xl font-black text-[#182A3A] mt-1">Push Notification Advertisement System</h2>
         <p className="text-xs text-gray-500 mt-1">
           Broadcast instant, rich marketing alerts to users even when their browsers are closed or tabs are inactive. Powered by standard W3C Web Push protocol.
         </p>
@@ -175,7 +175,7 @@ export default function PushAdvertisementsPanel({ token }: { token: string | nul
                 href={window.location.origin} 
                 target="_blank" 
                 rel="noopener noreferrer" 
-                className="inline-flex items-center gap-1.5 bg-[#D4820A] hover:bg-[#B76E04] text-white font-bold uppercase text-[10px] tracking-widest px-4.5 py-2.5 rounded-xl transition-all shadow-sm cursor-pointer"
+                className="inline-flex items-center gap-1.5 bg-[#E5A63B] hover:bg-[#B76E04] text-white font-bold uppercase text-[10px] tracking-widest px-4.5 py-2.5 rounded-xl transition-all shadow-sm cursor-pointer"
               >
                 Open App in New Tab ↗
               </a>
@@ -232,7 +232,7 @@ export default function PushAdvertisementsPanel({ token }: { token: string | nul
                   rows={3}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="e.g., Get flat discounts across all medical and stationery categories today. Limited time offer."
+                  placeholder="e.g., Get flat discounts across all stationery and home essentials today. Limited time offer."
                   className="w-full text-xs border border-gray-250 rounded-lg p-2.5 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-indigo-500 focus:outline-none resize-none"
                 />
               </div>
@@ -272,7 +272,7 @@ export default function PushAdvertisementsPanel({ token }: { token: string | nul
                 <Users className="h-4 w-4 text-slate-500" />
                 <span className="font-sans text-gray-500">
                   Target Audience:{" "}
-                  <strong className="text-[#0D1B2A]">
+                  <strong className="text-[#182A3A]">
                     {loadingCount ? (
                       <Loader2 className="h-3 w-3 inline animate-spin text-indigo-600" />
                     ) : subscriberCount !== null ? (
@@ -315,7 +315,7 @@ export default function PushAdvertisementsPanel({ token }: { token: string | nul
             {/* Simulated Notification Card */}
             <div className="max-w-md mx-auto bg-slate-950/80 border border-slate-800 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex gap-3">
               {/* App Icon */}
-              <div className="h-9 w-9 bg-[#0D1B2A] rounded-xl flex items-center justify-center border border-slate-700 shrink-0 overflow-hidden shadow-inner">
+              <div className="h-9 w-9 bg-[#182A3A] rounded-xl flex items-center justify-center border border-slate-700 shrink-0 overflow-hidden shadow-inner">
                 <img 
                   src="/logo.png" 
                   alt="JANUZEN" 

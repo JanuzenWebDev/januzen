@@ -1,5 +1,15 @@
 import React from "react";
-import { X, Download, Share, PlusSquare, MoreVertical, Smartphone, Monitor, CheckCircle, ArrowRight } from "lucide-react";
+import {
+  X,
+  Download,
+  Share,
+  PlusSquare,
+  MoreVertical,
+  Smartphone,
+  Monitor,
+  CheckCircle,
+  ArrowRight,
+} from "lucide-react";
 import { JanuzenLogo } from "./Logos";
 
 interface PWAInstallModalProps {
@@ -15,167 +25,137 @@ export function PWAInstallModal({
   onClose,
   onTryAutoInstall,
   hasNativePrompt,
-  isIOS
+  isIOS,
 }: PWAInstallModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-      <div 
-        className="relative w-full max-w-lg bg-card-theme border border-amber-500/30 rounded-2xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6 text-slate-900 dark:text-slate-100 animate-scale-up"
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+      <div
+        className="relative w-full max-w-lg space-y-5 overflow-hidden rounded-2xl border border-line bg-surface p-6 text-ink shadow-2xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Decorative Top Accent Bar */}
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-teal-500 via-amber-500 to-indigo-500" />
-
-        {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 p-2 text-gray-400 hover:text-gray-700 dark:hover:text-white rounded-full bg-slate-100 dark:bg-slate-800 transition-colors"
-          aria-label="Close Modal"
+          className="absolute right-5 top-5 cursor-pointer rounded-full bg-surface-muted p-2 text-muted transition-colors hover:text-ink"
+          aria-label="Close modal"
         >
-          <X className="w-5 h-5" />
+          <X className="h-4 w-4" />
         </button>
 
-        {/* Header with App Logo & Title */}
-        <div className="flex items-center gap-4 pr-8">
-          <div className="relative p-2.5 bg-slate-900 dark:bg-slate-800 rounded-2xl shadow-md border border-amber-500/30 shrink-0">
-            <JanuzenLogo size={42} />
+        <div className="flex items-center gap-3.5 pr-8">
+          <div className="shrink-0 rounded-xl border border-line bg-canvas p-2.5">
+            <JanuzenLogo size={40} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono font-bold tracking-widest text-amber-500 uppercase bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
-                PWA Application
-              </span>
-              <span className="text-[10px] font-mono text-teal-600 dark:text-teal-400 font-semibold">
-                Fast & Offline Ready
-              </span>
-            </div>
-            <h3 className="font-serif text-2xl font-semibold tracking-tight text-slate-900 dark:text-white mt-0.5">
-              Install Januzen App
-            </h3>
+            <span className="text-xs font-semibold uppercase tracking-wider text-primary">
+              Web App
+            </span>
+            <h3 className="font-display text-xl font-bold text-ink">Install Januzen App</h3>
           </div>
         </div>
 
-        <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed font-sans">
-          Add Januzen Global to your Home Screen for one-tap access to Nuthan Medicals, JA Stationery, and Levra Home Essentials with instant push notifications and fast offline access.
+        <p className="text-sm leading-relaxed text-muted">
+          Add Januzen Enterprises LLP to your home screen for quick one-tap access to JA Stationery and Levra
+          Essentials with order alerts and smooth offline browsing.
         </p>
 
-        {/* Primary Auto Install Button if Native Prompt Available */}
         {hasNativePrompt && onTryAutoInstall && (
-          <div className="p-4 bg-gradient-to-r from-teal-500/10 via-amber-500/10 to-indigo-500/10 border border-amber-500/30 rounded-xl space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider font-mono">
-                <Download className="w-4 h-4 animate-bounce" />
-                Direct One-Tap Install Ready
-              </div>
+          <div className="space-y-2.5 rounded-xl border border-primary/25 bg-primary-soft p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+              <Download className="h-4 w-4" />
+              Ready for one-tap install
             </div>
             <button
+              type="button"
               onClick={() => {
                 onTryAutoInstall();
                 onClose();
               }}
-              className="w-full py-3.5 px-5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-sm tracking-wide rounded-xl shadow-lg hover:shadow-amber-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-5 py-3 text-sm font-semibold text-primary-fg transition-colors hover:bg-primary-hover"
             >
-              <Download className="w-4 h-4" />
-              Download & Add to Home Screen Now
-              <ArrowRight className="w-4 h-4" />
+              <Download className="h-4 w-4" />
+              Add to Home Screen
+              <ArrowRight className="h-4 w-4" />
             </button>
           </div>
         )}
 
-        {/* Step-by-Step Instructions based on OS */}
-        <div className="space-y-4">
-          <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+        <div className="space-y-3">
+          <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted">
             {isIOS ? (
               <>
-                <Smartphone className="w-4 h-4 text-indigo-500" />
-                iOS Safari Instructions (Add to Home Screen)
+                <Smartphone className="h-4 w-4 text-primary" />
+                iOS Safari Instructions
               </>
             ) : (
               <>
-                <Monitor className="w-4 h-4 text-teal-500" />
-                Manual Installation Guide ({isIOS ? "iOS" : "Android / Chrome / Desktop"})
+                <Monitor className="h-4 w-4 text-primary" />
+                Browser Installation Steps
               </>
             )}
           </h4>
 
           {isIOS ? (
-            /* iOS Instructions */
-            <ol className="space-y-3 text-xs sm:text-sm text-gray-700 dark:text-gray-200">
-              <li className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60">
-                <span className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold font-mono text-xs flex items-center justify-center shrink-0">
+            <ol className="space-y-2.5 text-xs text-ink sm:text-sm">
+              <li className="flex items-start gap-3 rounded-xl border border-line bg-canvas p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
                   1
                 </span>
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    Tap the Share Button
-                    <Share className="w-4 h-4 text-indigo-500 inline ml-1" />
+                <div>
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    Tap the Share button <Share className="inline h-4 w-4 text-primary" />
                   </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Located at the bottom bar in Safari (or top right on iPad).
+                  <p className="mt-0.5 text-xs text-muted">
+                    Located at the bottom bar in Safari.
                   </p>
                 </div>
               </li>
-
-              <li className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60">
-                <span className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold font-mono text-xs flex items-center justify-center shrink-0">
+              <li className="flex items-start gap-3 rounded-xl border border-line bg-canvas p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
                   2
                 </span>
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    Scroll down & tap "Add to Home Screen"
-                    <PlusSquare className="w-4 h-4 text-amber-500 inline ml-1" />
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Select the option with the plus icon in the popup list.
+                <div>
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    Select &ldquo;Add to Home Screen&rdquo;{" "}
+                    <PlusSquare className="inline h-4 w-4 text-primary" />
                   </p>
                 </div>
               </li>
-
-              <li className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60">
-                <span className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold font-mono text-xs flex items-center justify-center shrink-0">
+              <li className="flex items-start gap-3 rounded-xl border border-line bg-canvas p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
                   3
                 </span>
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    Tap "Add" in Top Right Corner
-                    <CheckCircle className="w-4 h-4 text-emerald-500 inline ml-1" />
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Januzen icon will appear directly on your iPhone or iPad home screen!
+                <div>
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    Tap &ldquo;Add&rdquo; <CheckCircle className="inline h-4 w-4 text-success" />
                   </p>
                 </div>
               </li>
             </ol>
           ) : (
-            /* Chrome / Android / Desktop Instructions */
-            <ol className="space-y-3 text-xs sm:text-sm text-gray-700 dark:text-gray-200">
-              <li className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60">
-                <span className="w-6 h-6 rounded-full bg-teal-500/20 text-teal-600 dark:text-teal-400 font-bold font-mono text-xs flex items-center justify-center shrink-0">
+            <ol className="space-y-2.5 text-xs text-ink sm:text-sm">
+              <li className="flex items-start gap-3 rounded-xl border border-line bg-canvas p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
                   1
                 </span>
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    Look for the Install Icon or Browser Menu
-                    <MoreVertical className="w-4 h-4 text-teal-500 inline ml-1" />
+                <div>
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    Open the browser menu <MoreVertical className="inline h-4 w-4 text-primary" />
                   </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    In Chrome or Edge, click the <strong>Install [⊕]</strong> icon in the address bar or tap the 3-dot menu <strong className="font-mono">⋮</strong> in top right.
+                  <p className="mt-0.5 text-xs text-muted">
+                    Look for the Install icon in the address bar or tap the three-dot menu.
                   </p>
                 </div>
               </li>
-
-              <li className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/60">
-                <span className="w-6 h-6 rounded-full bg-teal-500/20 text-teal-600 dark:text-teal-400 font-bold font-mono text-xs flex items-center justify-center shrink-0">
+              <li className="flex items-start gap-3 rounded-xl border border-line bg-canvas p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
                   2
                 </span>
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    Select "Add to Home screen" / "Install Januzen App"
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Confirm the prompt to download Januzen directly as a standalone application.
+                <div>
+                  <p className="font-semibold">
+                    Select &ldquo;Install Januzen App&rdquo; or &ldquo;Add to Home Screen&rdquo;
                   </p>
                 </div>
               </li>
@@ -183,14 +163,12 @@ export function PWAInstallModal({
           )}
         </div>
 
-        {/* Footer actions */}
-        <div className="pt-2 flex items-center justify-between border-t border-slate-200 dark:border-slate-800">
-          <span className="text-[11px] text-gray-400 font-mono">
-            Requires no App Store download
-          </span>
+        <div className="flex items-center justify-between border-t border-line pt-4">
+          <span className="text-xs text-muted">No app store download needed</span>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-bold rounded-lg transition-colors"
+            className="cursor-pointer rounded-lg border border-line bg-canvas px-4 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted"
           >
             Got it
           </button>

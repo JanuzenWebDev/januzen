@@ -1,7 +1,16 @@
 import React, { useEffect, useRef } from "react";
 import { useClickOutside } from "../hooks/useClickOutside";
 import { gsap } from "gsap";
-import { X, Trash2, Plus, Minus, ArrowRight, ShoppingBag, ShoppingCart } from "lucide-react";
+import {
+  X,
+  Trash2,
+  Plus,
+  Minus,
+  ArrowRight,
+  ShoppingBag,
+  ShieldCheck,
+  Truck,
+} from "lucide-react";
 import { CartItem } from "./CartView";
 
 interface SideCartDrawerProps {
@@ -19,34 +28,42 @@ export default function SideCartDrawer({
   cartItems,
   onUpdateQty,
   onRemoveItem,
-  onNavigate
+  onNavigate,
 }: SideCartDrawerProps) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const itemsRef = useRef<HTMLDivElement>(null);
   const emptyRef = useRef<HTMLDivElement>(null);
 
-  const subtotal = cartItems.reduce((sum, item) => sum + (item.selectedOption ? item.selectedOption.price : item.product.price) * item.quantity, 0);
-  const tax = Math.round((subtotal * 0.05) * 100) / 100;
+  const subtotal = cartItems.reduce(
+    (sum, item) =>
+      sum + (item.selectedOption ? item.selectedOption.price : item.product.price) * item.quantity,
+    0
+  );
+  const tax = Math.round(subtotal * 0.05 * 100) / 100;
   const shipping = subtotal >= 1000 || subtotal === 0 ? 0 : 150;
   const total = Math.round((subtotal + tax + shipping) * 100) / 100;
+  const itemCount = cartItems.reduce((acc, curr) => acc + curr.quantity, 0);
 
-  // Handles closing animations
   const handleClose = () => {
     const tl = gsap.timeline({
-      onComplete: onClose
+      onComplete: onClose,
     });
 
     tl.to(containerRef.current, {
       x: "100%",
-      duration: 0.35,
-      ease: "power2.in"
+      duration: 0.3,
+      ease: "power2.in",
     });
-    tl.to(backdropRef.current, {
-      opacity: 0,
-      duration: 0.25,
-      ease: "power1.in"
-    }, "-=0.25");
+    tl.to(
+      backdropRef.current,
+      {
+        opacity: 0,
+        duration: 0.22,
+        ease: "power1.in",
+      },
+      "-=0.22"
+    );
   };
 
   useClickOutside(containerRef, handleClose, isOpen);
@@ -67,44 +84,46 @@ export default function SideCartDrawer({
 
   useEffect(() => {
     if (isOpen) {
-      // Set initial states
       gsap.set(backdropRef.current, { opacity: 0 });
       gsap.set(containerRef.current, { x: "100%" });
 
-      // Animate entry of panel and backdrop
       const tl = gsap.timeline();
       tl.to(backdropRef.current, {
         opacity: 1,
-        duration: 0.3,
-        ease: "power2.out"
+        duration: 0.25,
+        ease: "power2.out",
       });
-      tl.to(containerRef.current, {
-        x: "0%",
-        duration: 0.45,
-        ease: "power3.out"
-      }, "-=0.2");
+      tl.to(
+        containerRef.current,
+        {
+          x: "0%",
+          duration: 0.38,
+          ease: "power3.out",
+        },
+        "-=0.18"
+      );
 
-      // Animate items with stagger inside the drawer if there are items
       if (cartItems.length > 0 && itemsRef.current) {
         const itemRows = itemsRef.current.querySelectorAll(".cart-drawer-item");
         if (itemRows.length > 0) {
-          gsap.fromTo(itemRows,
-            { opacity: 0, y: 30, scale: 0.95 },
-            { 
-              opacity: 1, 
-              y: 0, 
-              scale: 1,
-              stagger: 0.06, 
-              duration: 0.4, 
-              ease: "back.out(1.2)",
-              delay: 0.15
+          gsap.fromTo(
+            itemRows,
+            { opacity: 0, y: 16 },
+            {
+              opacity: 1,
+              y: 0,
+              stagger: 0.04,
+              duration: 0.3,
+              ease: "power2.out",
+              delay: 0.1,
             }
           );
         }
       } else if (emptyRef.current) {
-        gsap.fromTo(emptyRef.current,
-          { opacity: 0, scale: 0.9 },
-          { opacity: 1, scale: 1, duration: 0.4, ease: "power2.out", delay: 0.2 }
+        gsap.fromTo(
+          emptyRef.current,
+          { opacity: 0, scale: 0.96 },
+          { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out", delay: 0.12 }
         );
       }
     }
@@ -114,138 +133,152 @@ export default function SideCartDrawer({
 
   return (
     <div className="fixed inset-0 z-[100] flex justify-end overflow-hidden" id="side-cart-drawer">
-      {/* Backdrop overlay */}
-      <div 
+      {/* Backdrop */}
+      <div
         ref={backdropRef}
         onClick={handleClose}
         onTouchStart={handleClose}
-        className="absolute inset-0 bg-[#050C16]/60 backdrop-blur-sm cursor-pointer"
+        className="absolute inset-0 cursor-pointer bg-black/45 backdrop-blur-[2px]"
       />
 
-      {/* Side drawer panel */}
-      <div 
+      {/* Drawer Panel */}
+      <div
         ref={containerRef}
-        className="relative w-full max-w-md h-full bg-white flex flex-col shadow-2xl border-l border-gray-150 z-10"
+        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-line bg-surface shadow-2xl"
       >
-        {/* Header section with elite hover trigger */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100 bg-[#0D1B2A] text-white">
-          <div className="flex items-center gap-2">
-            <ShoppingCart className="h-5 w-5 text-teal-400 group-hover:scale-110 transition-transform duration-200" />
-            <h2 className="font-serif text-lg font-bold tracking-wide">Your Shopping Bag</h2>
-            <span className="bg-teal-500 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ml-1">
-              {cartItems.reduce((acc, curr) => acc + curr.quantity, 0)}
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-line bg-surface px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <ShoppingBag className="h-5 w-5 text-primary" />
+            <h2 className="font-display text-base font-bold text-ink">Shopping Cart</h2>
+            <span className="rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary tabular-nums">
+              {itemCount}
             </span>
           </div>
 
-          <button 
+          <button
+            type="button"
             onClick={handleClose}
-            className="p-1.5 rounded-full hover:bg-white/10 text-white/80 hover:text-white transition-all cursor-pointer transform hover:rotate-90 duration-300"
-            title="Close Drawer"
+            aria-label="Close cart drawer"
+            className="cursor-pointer rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-muted hover:text-ink"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Dynamic drawer items container */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 scrollbar-thin scrollbar-thumb-gray-200">
+        {/* Items */}
+        <div className="flex-1 overflow-y-auto px-5 py-4">
           {cartItems.length === 0 ? (
-            <div ref={emptyRef} className="flex flex-col items-center justify-center h-full text-center py-12 space-y-4">
-              <div className="h-16 w-16 bg-slate-50 text-slate-400 rounded-full flex items-center justify-center shadow-inner">
-                <ShoppingBag className="h-8 w-8" />
+            <div
+              ref={emptyRef}
+              className="flex h-full flex-col items-center justify-center space-y-4 py-12 text-center"
+            >
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-surface-muted text-muted">
+                <ShoppingBag className="h-7 w-7" />
               </div>
               <div className="space-y-1">
-                <h4 className="font-serif text-base font-bold text-gray-950">Your basket is quite lonely!</h4>
-                <p className="text-xs text-gray-400 max-w-xs mx-auto">
-                  Add select diagnostic tools, surgical equipment, or bespoke desk planners to check out.
+                <h3 className="font-display text-base font-semibold text-ink">
+                  Your cart is empty
+                </h3>
+                <p className="mx-auto max-w-xs text-xs text-muted">
+                  Explore JA Stationery and Levra Essentials to add items to your cart.
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   handleClose();
                   onNavigate("home");
                 }}
-                className="px-4 py-2 bg-[#0D1B2A] hover:bg-slate-800 text-white font-bold text-xs tracking-wider uppercase rounded-lg transition-all transform active:scale-95 duration-200 scale-100 hover:scale-[1.03] shadow cursor-pointer flex items-center gap-2"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-xs font-semibold text-primary-fg transition-colors hover:bg-primary-hover"
               >
-                Browse Catalog
+                Start Shopping
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           ) : (
-            <div ref={itemsRef} className="space-y-3.5 pt-1">
+            <div ref={itemsRef} className="space-y-3">
               {cartItems.map((item) => {
                 const p = item.product;
-                const isMed = p.shop === "medicals";
-                const badgeColor = isMed ? "text-teal-600 bg-teal-50 border-teal-100" : "text-amber-600 bg-amber-50 border-amber-100";
+                const isLevra = p.shop === "levra";
                 const itemPrice = item.selectedOption ? item.selectedOption.price : p.price;
 
                 return (
-                  <div 
+                  <div
                     key={`${p.id}-${item.selectedOption?.name || "default"}`}
-                    className="cart-drawer-item bg-white border border-gray-150 rounded-xl p-3 flex gap-3 shadow-sm hover:shadow-md hover:border-gray-300 transition-all duration-200 transform scale-100 hover:scale-[1.01]"
+                    className="cart-drawer-item flex gap-3.5 rounded-xl border border-line bg-canvas p-3 transition-colors hover:border-primary/30"
                   >
-                    {/* Thumbnail representation */}
                     <img
                       src={p.image}
                       alt={p.name}
                       referrerPolicy="no-referrer"
-                      className="h-16 w-16 rounded-lg object-cover border border-gray-100 shrink-0 cursor-pointer"
+                      className="h-18 w-18 shrink-0 cursor-pointer rounded-lg border border-line bg-surface-muted object-cover"
                       onClick={() => {
                         handleClose();
                         onNavigate("product-detail", { productId: p.id });
                       }}
                     />
 
-                    {/* Meta specifics */}
-                    <div className="flex-1 flex flex-col justify-between min-w-0">
+                    <div className="flex min-w-0 flex-1 flex-col justify-between">
                       <div>
-                        <div className="flex justify-between items-start gap-1">
-                          <span className={`text-[9px] uppercase font-mono tracking-wider font-bold px-1.5 py-0.5 rounded border ${badgeColor}`}>
-                            {isMed ? "Nuthan Medicals" : "JA Stationery"}
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-[11px] font-medium text-primary">
+                            {isLevra ? "Levra Essentials" : "JA Stationery"}
                           </span>
                           <button
+                            type="button"
                             onClick={() => onRemoveItem(p.id, item.selectedOption?.name)}
-                            className="text-gray-400 hover:text-red-500 p-0.5 rounded transition-all hover:bg-red-50/80 cursor-pointer transform hover:scale-110 active:scale-90"
-                            title="Remove supplies"
+                            aria-label={`Remove ${p.name}`}
+                            className="cursor-pointer rounded p-0.5 text-muted transition-colors hover:text-sale"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        <h4 
+                        <h4
                           onClick={() => {
                             handleClose();
                             onNavigate("product-detail", { productId: p.id });
                           }}
-                          className="font-serif text-[13px] font-bold text-gray-900 cursor-pointer hover:text-teal-600 transition-colors line-clamp-1 mt-1"
+                          className="mt-0.5 line-clamp-1 cursor-pointer font-display text-sm font-semibold text-ink transition-colors hover:text-primary"
                         >
                           {p.name}
                         </h4>
                         {item.selectedOption && (
-                          <span className="text-[10px] text-teal-700 bg-teal-50/80 px-1.5 py-0.5 rounded border border-teal-150 font-sans mt-1 inline-block font-bold">
-                            Unit: {item.selectedOption.name}
+                          <span className="mt-1 inline-block rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                            {item.selectedOption.name}
                           </span>
                         )}
                       </div>
 
-                      {/* Stepper inputs & prices */}
-                      <div className="flex justify-between items-center mt-2 pt-1 border-t border-gray-50">
-                        <div className="flex items-center gap-2 border border-gray-200 bg-slate-50/55 rounded-md px-1.5 py-0.5">
+                      <div className="mt-2.5 flex items-center justify-between pt-1">
+                        <div className="flex items-center gap-2 rounded-md border border-line bg-surface px-1.5 py-0.5">
                           <button
-                            onClick={() => onUpdateQty(p.id, item.quantity - 1, item.selectedOption?.name)}
+                            type="button"
+                            onClick={() =>
+                              onUpdateQty(p.id, item.quantity - 1, item.selectedOption?.name)
+                            }
                             disabled={item.quantity <= 1}
-                            className="text-gray-400 hover:text-black hover:bg-gray-200 rounded p-0.5 disabled:opacity-40 cursor-pointer transform active:scale-90 transition-transform"
+                            aria-label="Decrease quantity"
+                            className="cursor-pointer rounded p-0.5 text-ink hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-35"
                           >
                             <Minus className="h-3 w-3" />
                           </button>
-                          <span className="font-mono text-xs font-bold text-slate-800 px-1 min-w-[12px] text-center">{item.quantity}</span>
+                          <span className="min-w-[14px] text-center text-xs font-semibold text-ink tabular-nums">
+                            {item.quantity}
+                          </span>
                           <button
-                            onClick={() => onUpdateQty(p.id, item.quantity + 1, item.selectedOption?.name)}
+                            type="button"
+                            onClick={() =>
+                              onUpdateQty(p.id, item.quantity + 1, item.selectedOption?.name)
+                            }
                             disabled={item.quantity >= p.stock}
-                            className="text-gray-400 hover:text-black hover:bg-gray-200 rounded p-0.5 disabled:opacity-40 cursor-pointer transform active:scale-90 transition-transform"
+                            aria-label="Increase quantity"
+                            className="cursor-pointer rounded p-0.5 text-ink hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-35"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
                         </div>
-                        <span className="font-mono text-xs font-extrabold text-slate-900">
+                        <span className="font-display text-sm font-bold text-ink tabular-nums">
                           ₹{(itemPrice * item.quantity).toFixed(2)}
                         </span>
                       </div>
@@ -257,62 +290,84 @@ export default function SideCartDrawer({
           )}
         </div>
 
-        {/* Invoice pricing summary & Checkout Actions Footer */}
+        {/* Summary Footer */}
         {cartItems.length > 0 && (
-          <div className="border-t border-gray-150 bg-slate-50 p-6 space-y-4">
-            <div className="space-y-2 font-mono text-[11px] text-gray-500">
-              <div className="flex justify-between">
-                <span>Items Subtotal</span>
-                <span className="font-bold text-gray-900">₹{subtotal.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Tax & Utilities (5%)</span>
-                <span className="font-bold text-gray-900">₹{tax.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Secure Shipping</span>
-                <span className="font-bold text-gray-900">
-                  {shipping === 0 ? "FREE" : `₹${shipping.toFixed(2)}`}
+          <div className="space-y-4 border-t border-line bg-canvas p-5">
+            {shipping > 0 ? (
+              <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted">
+                <Truck className="h-4 w-4 shrink-0 text-primary" />
+                <span>
+                  Add{" "}
+                  <span className="font-semibold text-ink tabular-nums">
+                    ₹{(1000 - subtotal).toFixed(2)}
+                  </span>{" "}
+                  more for free delivery
                 </span>
               </div>
-              
-              {shipping > 0 && (
-                <div className="bg-[#0F9B8E]/5 border border-[#0F9B8E]/10 p-2 rounded text-[10px] font-sans text-[#0c7f74] font-medium leading-tight">
-                  Add <span className="font-bold">₹{(1000 - subtotal).toFixed(2)}</span> more to unlock **FREE SECURED SHIPPING**!
-                </div>
-              )}
+            ) : (
+              <div className="flex items-center gap-2 rounded-lg border border-success/25 bg-success-soft px-3 py-2 text-xs font-medium text-success">
+                <Truck className="h-4 w-4 shrink-0" />
+                <span>You qualify for free delivery!</span>
+              </div>
+            )}
+
+            <div className="space-y-1.5 text-xs text-muted">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="font-medium text-ink tabular-nums">₹{subtotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Estimated GST (5%)</span>
+                <span className="font-medium text-ink tabular-nums">₹{tax.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Delivery</span>
+                <span
+                  className={`font-medium tabular-nums ${
+                    shipping === 0 ? "text-success" : "text-ink"
+                  }`}
+                >
+                  {shipping === 0 ? "Free" : `₹${shipping.toFixed(2)}`}
+                </span>
+              </div>
             </div>
 
-            <div className="border-t border-gray-200 pt-3 flex justify-between items-baseline">
-              <span className="text-xs font-bold text-gray-900 uppercase tracking-wider">Estimated Total</span>
-              <span className="font-mono text-lg font-black text-slate-950">₹{total.toFixed(2)}</span>
+            <div className="flex items-baseline justify-between border-t border-line pt-3">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Estimated Total
+              </span>
+              <span className="font-display text-xl font-bold text-ink tabular-nums">
+                ₹{total.toFixed(2)}
+              </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
+                type="button"
                 onClick={() => {
                   handleClose();
                   onNavigate("cart");
                 }}
-                className="w-full py-2.5 px-3 bg-white hover:bg-gray-100 text-slate-900 border border-gray-250 text-xs font-bold uppercase tracking-wider rounded-lg text-center transition-all cursor-pointer transform active:scale-95 duration-150"
+                className="cursor-pointer rounded-lg border border-line bg-surface px-3 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-primary/40 hover:text-primary"
               >
-                View Bag
+                View Cart
               </button>
-              
               <button
+                type="button"
                 onClick={() => {
                   handleClose();
                   onNavigate("checkout");
                 }}
-                className="w-full py-2.5 px-3 bg-[#0D1B2A] hover:bg-slate-800 text-white text-xs font-bold uppercase tracking-wider rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer transform hover:scale-[1.02] active:scale-95 duration-150 group"
+                className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2.5 text-xs font-semibold text-primary-fg transition-colors hover:bg-primary-hover"
               >
                 Checkout
-                <ArrowRight className="h-3.5 w-3.5 text-teal-400 group-hover:translate-x-1 transition-transform" />
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            <div className="text-center text-[9px] text-gray-400 font-mono">
-              🔒 SSL ENCRYPTED SECURE ROUTE
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted">
+              <ShieldCheck className="h-3.5 w-3.5 text-success" />
+              <span>SSL encrypted checkout</span>
             </div>
           </div>
         )}

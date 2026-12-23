@@ -60,12 +60,12 @@ export async function generateInvoice(order: Order, outputPath?: string): Promis
       if (logoBuffer) {
         try {
           doc.image(logoBuffer, 50, 45, { width: 50 });
-          doc.fontSize(18).fillColor("#0F6E56").font("Helvetica-Bold").text("JANUZEN Global LLP", 115, 45);
+          doc.fontSize(18).fillColor("#245B7A").font("Helvetica-Bold").text("Januzen LLP", 115, 45);
         } catch (err) {
-          doc.fontSize(18).fillColor("#0F6E56").font("Helvetica-Bold").text("JANUZEN Global LLP", 50, 45);
+          doc.fontSize(18).fillColor("#245B7A").font("Helvetica-Bold").text("Januzen LLP", 50, 45);
         }
       } else {
-        doc.fontSize(18).fillColor("#0F6E56").font("Helvetica-Bold").text("JANUZEN Global LLP", 50, 45);
+        doc.fontSize(18).fillColor("#245B7A").font("Helvetica-Bold").text("Januzen LLP", 50, 45);
       }
 
       // Address & metadata
@@ -77,15 +77,15 @@ export async function generateInvoice(order: Order, outputPath?: string): Promis
       // Title & GSTIN
       const invoiceType = process.env.INVOICE_TYPE === "bill_of_supply" ? "BILL OF SUPPLY" : "TAX INVOICE";
       const gstin = process.env.GSTIN || "Pending Registration";
-      doc.fontSize(16).fillColor("#0F6E56").font("Helvetica-Bold").text(invoiceType, 350, 45, { align: "right", width: 195 });
+      doc.fontSize(16).fillColor("#245B7A").font("Helvetica-Bold").text(invoiceType, 350, 45, { align: "right", width: 195 });
       doc.fontSize(8).fillColor("#64748b").font("Helvetica").text(`GSTIN: ${gstin}`, 350, 65, { align: "right", width: 195 });
 
       // Horizontal separator line
-      doc.rect(50, 95, 495, 2).fill("#0F6E56");
+      doc.rect(50, 95, 495, 2).fill("#245B7A");
 
       // Bill To Column
-      doc.fontSize(10).fillColor("#0F6E56").font("Helvetica-Bold").text("BILL TO:", 50, 115);
-      doc.fontSize(10).fillColor("#0F172A").font("Helvetica-Bold").text(order.userName, 50, 130);
+      doc.fontSize(10).fillColor("#245B7A").font("Helvetica-Bold").text("BILL TO:", 50, 115);
+      doc.fontSize(10).fillColor("#182A3A").font("Helvetica-Bold").text(order.userName, 50, 130);
       
       const sa = order.shippingAddress;
       const addressText = sa && typeof sa === "object"
@@ -97,7 +97,7 @@ export async function generateInvoice(order: Order, outputPath?: string): Promis
          .text(addressText, 50, 157, { width: 230 });
 
       // Invoice Details Column
-      doc.fontSize(10).fillColor("#0F6E56").font("Helvetica-Bold").text("INVOICE DETAILS:", 315, 115);
+      doc.fontSize(10).fillColor("#245B7A").font("Helvetica-Bold").text("INVOICE DETAILS:", 315, 115);
       doc.fontSize(8).fillColor("#475569").font("Helvetica");
 
       doc.font("Helvetica-Bold").text("Invoice No:", 315, 130).font("Helvetica").text(order.orderId, 395, 130);
@@ -109,7 +109,7 @@ export async function generateInvoice(order: Order, outputPath?: string): Promis
 
       // Line items table
       const tableTopY = 210;
-      doc.rect(50, tableTopY, 495, 20).fill("#0F6E56");
+      doc.rect(50, tableTopY, 495, 20).fill("#245B7A");
 
       // Write table headers
       doc.fontSize(8).fillColor("#FFFFFF").font("Helvetica-Bold");
@@ -133,7 +133,7 @@ export async function generateInvoice(order: Order, outputPath?: string): Promis
         doc.text(String(index + 1), 50, currentY + 7, { width: 30 });
         doc.text(item.name, 80, currentY + 7, { width: 180, height: 15, ellipsis: true });
         
-        const shopLabel = item.shop === "medicals" ? "Nuthan Medicals" : "JA Stationery";
+        const shopLabel = item.shop === "stationery" ? "JA Stationery" : "Levra Essentials";
         doc.text(shopLabel, 260, currentY + 7, { width: 100 });
         
         doc.text(String(item.quantity), 360, currentY + 7, { width: 35, align: "center" });
@@ -151,9 +151,9 @@ export async function generateInvoice(order: Order, outputPath?: string): Promis
 
       const totals = order.totals;
       const writeTotalLine = (label: string, valueStr: string, isBold = false) => {
-        doc.fontSize(8).fillColor(isBold ? "#0F6E56" : "#475569").font(isBold ? "Helvetica-Bold" : "Helvetica");
+        doc.fontSize(8).fillColor(isBold ? "#245B7A" : "#64748B").font(isBold ? "Helvetica-Bold" : "Helvetica");
         doc.text(label, 350, currentY, { width: 100, align: "right" });
-        doc.fontSize(8).fillColor(isBold ? "#0F6E56" : "#1E293B").font(isBold ? "Helvetica-Bold" : "Helvetica");
+        doc.fontSize(8).fillColor(isBold ? "#245B7A" : "#182A3A").font(isBold ? "Helvetica-Bold" : "Helvetica");
         doc.text(valueStr, 470, currentY, { width: 75, align: "right" });
         currentY += 15;
       };
@@ -197,7 +197,7 @@ export async function generateOfflineBill(data: {
   billNumber: string;
   customerName: string;
   customerPhone?: string;
-  shopDivision: "medicals" | "stationery" | "mixed";
+  shopDivision: "stationery" | "levra" | "mixed";
   items: Array<{ name: string; quantity: number; unitPrice: number }>;
   totals: { subtotal: number; tax: number; total: number };
   belowMinimum: boolean;
@@ -273,13 +273,13 @@ export async function generateOfflineBill(data: {
       // Title & Header details
       doc.fontSize(8).fillColor("#000000");
       doc.text(doubleDivider);
-      doc.text(centerText("JANUZEN GLOBAL LLP"));
+      doc.text(centerText("JANUZEN LLP"));
       
-      let divisionLabel = "Nuthan Meds & JA Stationery";
-      if (data.shopDivision === "medicals") {
-        divisionLabel = "Nuthan Medicals";
-      } else if (data.shopDivision === "stationery") {
+      let divisionLabel = "JA Stationery & Levra";
+      if (data.shopDivision === "stationery") {
         divisionLabel = "JA Stationery";
+      } else if (data.shopDivision === "levra") {
+        divisionLabel = "Levra Essentials";
       }
       doc.text(centerText(divisionLabel));
       doc.text(centerText("Gajularamaram, Hyderabad, TS"));
@@ -351,7 +351,7 @@ export function getInvoiceHtml(order: any): string {
   
   // Format items rows
   const itemRows = (order.items || []).map((item: any) => {
-    const shopName = item.shop === "medicals" ? "Nuthan Medicals" : "JA Stationery";
+    const shopName = item.shop === "stationery" ? "JA Stationery" : "Levra Essentials";
     const lineTotal = (Number(item.price) * Number(item.quantity)).toFixed(2);
     return `
       <tr>
@@ -382,10 +382,10 @@ export function getInvoiceHtml(order: any): string {
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; max-width: 650px; margin: 0 auto; border: 1px solid #E2E8F0; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05); background-color: #FFFFFF;">
       <!-- Elegant Header with Januzen Branding -->
-      <div style="background: linear-gradient(135deg, #0F6E56 0%, #0B5341 100%); padding: 32px 24px; text-align: center; color: #FFFFFF;">
-        <span style="background: rgba(255, 255, 255, 0.15); color: #E6F4EA; font-size: 11px; font-family: monospace; font-weight: bold; padding: 6px 12px; border-radius: 20px; letter-spacing: 1.5px; display: inline-block; margin-bottom: 12px; text-transform: uppercase;">TAX INVOICE & ORDER CONFIRMATION</span>
-        <h1 style="margin: 0; font-size: 28px; font-weight: 800; letter-spacing: 0.5px; color: #FFFFFF;">JANUZEN Global LLP</h1>
-        <p style="margin: 6px 0 0 0; font-size: 14px; color: #A7F3D0; font-weight: 500;">Nuthan Medicals & JA Stationery Divisions</p>
+      <div style="background: linear-gradient(135deg, #245B7A 0%, #1C4862 100%); padding: 32px 24px; text-align: center; color: #FFFFFF;">
+        <span style="background: rgba(255, 255, 255, 0.16); color: #F7F9FC; font-size: 11px; font-family: monospace; font-weight: bold; padding: 6px 12px; border-radius: 6px; letter-spacing: 1.5px; display: inline-block; margin-bottom: 12px; text-transform: uppercase;">TAX INVOICE & ORDER CONFIRMATION</span>
+        <h1 style="margin: 0; font-size: 28px; font-weight: 800; letter-spacing: 0.3px; color: #FFFFFF;">Januzen LLP</h1>
+        <p style="margin: 6px 0 0 0; font-size: 14px; color: #E2E8F0; font-weight: 500;">JA Stationery &amp; Levra Essentials</p>
       </div>
 
       <!-- Core Content Area -->
@@ -463,7 +463,7 @@ export function getInvoiceHtml(order: any): string {
 
         <!-- Action Buttons (Download & View) -->
         <div style="text-align: center; margin-bottom: 28px; padding-top: 12px; border-top: 1px solid #F1F5F9;">
-          <a href="${appUrl}/#/orders" style="display: inline-block; background-color: #0F6E56; color: #FFFFFF; font-weight: bold; text-decoration: none; padding: 14px 24px; border-radius: 8px; font-size: 14px; margin: 8px 10px; box-shadow: 0 4px 10px rgba(15,110,86,0.25); text-transform: uppercase; letter-spacing: 0.5px;">
+          <a href="${appUrl}/#/orders" style="display: inline-block; background-color: #245B7A; color: #FFFFFF; font-weight: bold; text-decoration: none; padding: 14px 24px; border-radius: 8px; font-size: 14px; margin: 8px 10px; box-shadow: 0 4px 10px rgba(36,91,122,0.22); text-transform: uppercase; letter-spacing: 0.5px;">
             Download Invoice (PDF)
           </a>
           <a href="${appUrl}/#/orders" style="display: inline-block; background-color: #FFFFFF; color: #475569; font-weight: bold; text-decoration: none; padding: 13px 23px; border-radius: 8px; font-size: 14px; margin: 8px 10px; border: 1px solid #CBD5E1; text-transform: uppercase; letter-spacing: 0.5px;">
@@ -472,20 +472,20 @@ export function getInvoiceHtml(order: any): string {
         </div>
 
         <!-- Help Desk / Support Details -->
-        <div style="background-color: #F0FDF4; border: 1px solid #DCFCE7; border-radius: 12px; padding: 20px; text-align: center; font-size: 13px; color: #15803D;">
+        <div style="background-color: #E9F1F6; border: 1px solid #CBDCE7; border-radius: 12px; padding: 20px; text-align: center; font-size: 13px; color: #182A3A;">
           <strong style="display: block; margin-bottom: 4px; font-size: 14px;">Need Assistance?</strong>
-          We are here to support you at any stage. For clinical consultations, refills, or stationery logistics inquiries:
-          <div style="margin-top: 10px; font-weight: bold; color: #0F6E56;">
-            Email: <a href="mailto:team@januzen.in" style="color: #0F6E56; text-decoration: underline;">team@januzen.in</a> &nbsp;|&nbsp; Phone: +91-9666588553
+          We are here to support you at any stage. For JA Stationery, Levra Essentials, or corporate bulk inquiries:
+          <div style="margin-top: 10px; font-weight: bold; color: #245B7A;">
+            Email: <a href="mailto:team@januzen.in" style="color: #245B7A; text-decoration: underline;">team@januzen.in</a> &nbsp;|&nbsp; Phone: +91-9666588553
           </div>
         </div>
       </div>
 
       <!-- Professional Footer -->
-      <div style="background: #F8FAFC; padding: 20px 24px; text-align: center; color: #64748B; font-size: 12px; border-top: 1px solid #E2E8F0;">
-        <strong>JANUZEN Global LLP</strong> | Corporate Facility & Healthcare Logistics<br/>
-        <span style="font-size: 10px; color: #94A3B8; display: block; margin-top: 4px;">Gajularamaram, Hyderabad, Telangana — GSTIN: ${process.env.GSTIN || "Pending Registration"}</span>
-        <span style="font-size: 9px; color: #CBD5E1; display: block; margin-top: 8px;">This is a secured automated transactional invoice generated directly from JANUZEN logistics servers.</span>
+      <div style="background: #F7F9FC; padding: 20px 24px; text-align: center; color: #64748B; font-size: 12px; border-top: 1px solid #E2E8F0;">
+        <strong>Januzen LLP</strong> | JA Stationery &amp; Levra Essentials<br/>
+        <span style="font-size: 10px; color: #64748B; display: block; margin-top: 4px;">Gajularamaram, Hyderabad, Telangana — GSTIN: ${process.env.GSTIN || "Pending Registration"}</span>
+        <span style="font-size: 9px; color: #94A3B8; display: block; margin-top: 8px;">This is an automated transactional invoice generated by Januzen LLP.</span>
       </div>
     </div>
   `;
@@ -494,22 +494,22 @@ export function getInvoiceHtml(order: any): string {
 export function getOfflineBillHtml(data: any): string {
   return `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
-      <div style="background: #0F6E56; padding: 20px; text-align: center;">
-        <h1 style="color: white; margin: 0; font-size: 24px; letter-spacing: 1px;">JANUZEN Global LLP</h1>
-        <p style="color: #a7f3d0; margin: 4px 0 0; font-size: 13px;">Gajularamaram, Hyderabad, Telangana</p>
+      <div style="background: #245B7A; padding: 20px; text-align: center;">
+        <h1 style="color: white; margin: 0; font-size: 24px; letter-spacing: 0.5px;">Januzen LLP</h1>
+        <p style="color: #E2E8F0; margin: 4px 0 0; font-size: 13px;">Gajularamaram, Hyderabad, Telangana</p>
       </div>
-      <div style="padding: 24px; background: #f9f9f9;">
-        <p style="font-size: 16px; color: #1e293b; margin-top: 0;">Dear <strong>${data.customerName}</strong>,</p>
-        <p style="color: #475569; line-height: 1.6;">Thank you for your purchase! Your bill is attached as a PDF receipt.</p>
-        <div style="background: white; border: 1px solid #e0e0e0; border-radius: 8px; padding: 16px; margin: 16px 0;">
+      <div style="padding: 24px; background: #F7F9FC;">
+        <p style="font-size: 16px; color: #182A3A; margin-top: 0;">Dear <strong>${data.customerName}</strong>,</p>
+        <p style="color: #64748B; line-height: 1.6;">Thank you for your purchase! Your bill is attached as a PDF receipt.</p>
+        <div style="background: white; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin: 16px 0;">
           <p style="margin: 4px 0;"><strong>Bill No:</strong> ${data.billNumber}</p>
           <p style="margin: 4px 0;"><strong>Total:</strong> Rs. ${Number(data.total).toFixed(2)}</p>
           <p style="margin: 4px 0;"><strong>Payment:</strong> Cash / UPI</p>
         </div>
-        <p style="color: #666; font-size: 13px;">Visit us again at <a href="https://januzen.in">januzen.in</a></p>
+        <p style="color: #64748B; font-size: 13px;">Visit us again at <a href="https://januzen.in">januzen.in</a></p>
       </div>
-      <div style="background: #f1f5f9; padding: 16px; text-align: center; color: #64748b; font-size: 11px; border-top: 1px solid #e2e8f0;">
-        JANUZEN Global LLP | Nuthan Medicals & JA Stationery | <a href="https://januzen.in" style="color: #0F6E56; text-decoration: none;">januzen.in</a>
+      <div style="background: #EEF3F8; padding: 16px; text-align: center; color: #64748B; font-size: 11px; border-top: 1px solid #E2E8F0;">
+        Januzen LLP | JA Stationery &amp; Levra Essentials | <a href="https://januzen.in" style="color: #245B7A; text-decoration: none;">januzen.in</a>
       </div>
     </div>
   `;

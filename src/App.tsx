@@ -2,11 +2,14 @@ import React, { Suspense } from "react";
 import { gsap } from "gsap";
 import { safeLocalStorage as localStorage, safeSessionStorage as sessionStorage } from "./utils/storage";
 import Navbar from "./components/Navbar";
+import Footer from "./components/Footer";
 import { Product, User, ProductOption } from "./types";
 import type { CartItem } from "./components/CartView";
-import OfficialLoader from "./components/OfficialLoader";
+import GlobalLoader from "./components/GlobalLoader";
 import { subscribeToPush, checkAndRefreshSubscription, verifyAndRefreshSubscription } from "./lib/push";
 import { setupServiceWorkerVersionControl } from "./lib/versioning";
+import { cachedFetchJson, isRateLimited, markRateLimited } from "./lib/apiCache";
+import { ScrollTrigger } from "./lib/animations";
 
 import HomeView from "./components/HomeView";
 import ShopView from "./components/ShopView";
@@ -27,6 +30,10 @@ import LiveTrackingView from "./components/LiveTrackingView";
 import { usePWAInstall } from "./hooks/usePWAInstall";
 import { PWAInstallModal } from "./components/PWAInstallModal";
 import { PWAInstallBanner } from "./components/PWAInstallBanner";
+import { SeasonalProvider, useSeasonal } from "./config/seasonal";
+import SnowfallCanvas from "./components/seasonal/SnowfallCanvas";
+import FestiveCursorTrail from "./components/seasonal/FestiveCursorTrail";
+import PeekingSanta from "./components/seasonal/PeekingSanta";
 const LazyPersistentDeliveryWidget = React.lazy(() => import("./components/PersistentDeliveryWidget"));
 
 interface DeliveryWidgetErrorBoundaryProps {
@@ -69,11 +76,20 @@ const syncServiceWorkerToken = (token: string | null) => {
 };
 
 interface NavState {
-  page: "home" | "medicals" | "stationery" | "zenora" | "levra" | "product-detail" | "cart" | "checkout" | "about" | "contact" | "login" | "admin" | "orders" | "profile" | "delivery" | "error" | string;
+  page: "home" | "stationery" | "levra" | "product-detail" | "cart" | "checkout" | "about" | "contact" | "login" | "admin" | "orders" | "profile" | "delivery" | "error" | string;
   params: Record<string, any>;
 }
 
 export default function App() {
+  return (
+    <SeasonalProvider>
+      <AppShell />
+    </SeasonalProvider>
+  );
+}
+
+function AppShell() {
+  const { config: seasonal } = useSeasonal();
   const [nav, setNav] = React.useState<NavState>({ page: "home", params: {} });
   const [currentUser, setCurrentUser] = React.useState<User | null>(null);
   const [cart, setCart] = React.useState<CartItem[]>(() => {
@@ -86,12 +102,11 @@ export default function App() {
   });
   const [sideCartOpen, setSideCartOpen] = React.useState(false);
   const [featuredProducts, setFeaturedProducts] = React.useState<Product[]>([]);
-  const [toasts, setToasts] = React.useState<Array<{ id: string; message: string; type: 'success' | 'error' | 'info' }>>([]);
+  const [toasts, setToasts] = React.useState<Array<{ id: string; message: string; type: "success" | "error" | "info" }>>([]);
   const [wishlistProductIds, setWishlistProductIds] = React.useState<string[]>([]);
   const [marquee, setMarquee] = React.useState<string>("");
-  const [marqueeSpeed, setMarqueeSpeed] = React.useState<number>(30);
+  const [marqueeSpeed, setMarqueeSpeed] = React.useState<number>(34);
 
-  // PWA Add to Home Screen / Download App Manager
   const {
     isInstallable,
     isInstalled,
@@ -109,24 +124,35 @@ export default function App() {
       console.error("Failed to save cart to localStorage:", e);
     }
   }, [cart]);
-  
-  // Custom secure elite loading managers
+
   const [sessionLoading, setSessionLoading] = React.useState(true);
   const [loaderFadeOut, setLoaderFadeOut] = React.useState(false);
   const [loadProgress, setLoadProgress] = React.useState(10);
   const [pageLoading, setPageLoading] = React.useState(false);
-  
-  // Theme state: light, dark
+
+  // Light mode is default; persisted across sessions
   const [theme, setTheme] = React.useState<"light" | "dark">(() => {
     try {
       const saved = localStorage.getItem("januzen_theme");
-      return (saved === "dark" || saved === "light") ? saved : "light";
+      return saved === "dark" ? "dark" : "light";
     } catch (e) {
       return "light";
     }
   });
 
-  const [resolvedTheme, setResolvedTheme] = React.useState<"light" | "dark">("light");
+  // Apply .dark class to <html> so Tailwind v4 @custom-variant dark and CSS vars work globally
+  React.useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", theme === "dark" ? "#111C2B" : "#F7F9FC");
+    }
+  }, [theme]);
 
   // Deep Link product parsing on mount
   React.useEffect(() => {
@@ -135,39 +161,38 @@ export default function App() {
     const shop = params.get("shop");
     if (prodId) {
       setNav({ page: "product-detail", params: { productId: prodId } });
-    } else if (shop === "medicals") {
-      setNav({ page: "medicals", params: {} });
     } else if (shop === "stationery") {
       setNav({ page: "stationery", params: {} });
-    } else if (shop === "zenora" || shop === "levra") {
+    } else if (shop === "levra") {
       setNav({ page: "levra", params: {} });
     }
   }, []);
 
-  // Sync Wishlist Product IDs on Auth State shift
+  const currentUserId = currentUser?.id || null;
+  // Sync Wishlist Product IDs on Auth State shift (keyed by user ID, not object reference)
   React.useEffect(() => {
-    if (currentUser) {
+    if (currentUserId) {
       const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
       if (savedToken) {
         fetch("/api/wishlist", {
-          headers: { "Authorization": `Bearer ${savedToken}` }
+          headers: { Authorization: `Bearer ${savedToken}` }
         })
-        .then(res => res.json())
-        .then(data => {
-          if (data.wishlist) {
-            setWishlistProductIds(data.wishlist.map((w: any) => w.productId));
-          }
-        })
-        .catch(err => console.error("Error loading user wishlist:", err));
+          .then(res => (res.ok ? res.json() : null))
+          .then(data => {
+            if (data && data.wishlist) {
+              setWishlistProductIds(data.wishlist.map((w: any) => w.productId));
+            }
+          })
+          .catch(err => console.error("Error loading user wishlist:", err));
       }
     } else {
       setWishlistProductIds([]);
     }
-  }, [currentUser]);
+  }, [currentUserId]);
 
-  const handleToggleWishlist = async (productId: string, productType: 'medicals' | 'stationery' | 'zenora' | 'levra') => {
+  const handleToggleWishlist = async (productId: string, productType: "stationery" | "levra") => {
     if (!currentUser) {
-      showToastMsg("⚠️ Please log in to edit your wishlist.");
+      showToastMsg("Please sign in to save items to your wishlist.", "info");
       setNav({ page: "login", params: { redirectAfter: nav.page, redirectParams: nav.params } });
       return;
     }
@@ -179,7 +204,7 @@ export default function App() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${savedToken}`
+          Authorization: `Bearer ${savedToken}`
         },
         body: JSON.stringify({ productId, productType })
       });
@@ -187,49 +212,37 @@ export default function App() {
       if (res.ok) {
         if (data.added) {
           setWishlistProductIds(prev => [...prev, productId]);
-          showToastMsg("Added to wishlist ❤️");
+          showToastMsg("Saved to wishlist.", "success");
         } else {
           setWishlistProductIds(prev => prev.filter(id => id !== productId));
-          showToastMsg("Removed from wishlist 🖤");
+          showToastMsg("Removed from wishlist.", "info");
         }
       } else {
-        showToastMsg(data.error || "Failed to edit wishlist.");
+        showToastMsg(data.error || "Failed to update wishlist.", "error");
       }
     } catch (err) {
       console.error(err);
-      showToastMsg("Error updating wishlist.");
+      showToastMsg("Error updating wishlist.", "error");
     }
   };
 
   React.useEffect(() => {
-    fetch("/api/public/marquee")
-      .then(res => res.json())
+    cachedFetchJson<{ marquee?: string; speed?: number }>("/api/public/marquee", { ttlMs: 120_000 })
       .then(data => {
         if (data) {
-          if (data.marquee) {
-            setMarquee(data.marquee);
-          }
-          if (data.speed !== undefined) {
-            setMarqueeSpeed(data.speed);
-          }
+          if (data.marquee) setMarquee(data.marquee);
+          if (data.speed !== undefined) setMarqueeSpeed(data.speed);
         }
       })
       .catch(err => console.error("Failed to load marquee announcement:", err));
   }, []);
 
-  React.useEffect(() => {
-    setResolvedTheme(theme);
-  }, [theme]);
-
-  // Core master session and featured items loader on initial mount
+  // Core session and featured items loader on initial mount
   React.useEffect(() => {
     let completedCount = 0;
-    
+
     const incrementProgressTo = (target: number) => {
-      setLoadProgress(prev => {
-        if (prev >= target) return prev;
-        return target;
-      });
+      setLoadProgress(prev => (prev >= target ? prev : target));
     };
 
     const itemResolved = () => {
@@ -238,13 +251,13 @@ export default function App() {
         incrementProgressTo(70);
       } else if (completedCount >= 2) {
         incrementProgressTo(100);
-        // Fluid exit transition
+        // Transition out promptly once real startup work finishes
         setTimeout(() => {
           setLoaderFadeOut(true);
           setTimeout(() => {
             setSessionLoading(false);
-          }, 650);
-        }, 400);
+          }, 380);
+        }, 120);
       }
     };
 
@@ -254,14 +267,12 @@ export default function App() {
       if (savedToken) {
         syncServiceWorkerToken(savedToken);
         try {
-          const res = await fetch("/api/auth/profile", {
-            headers: { "Authorization": `Bearer ${savedToken}` }
+          const data = await cachedFetchJson<{ user?: User }>("/api/auth/profile", {
+            ttlMs: 60_000,
+            headers: { Authorization: `Bearer ${savedToken}` }
           });
-          const data = await res.json();
-          if (res.ok) {
+          if (data?.user) {
             setCurrentUser(data.user);
-            checkAndRefreshSubscription(data.user);
-            verifyAndRefreshSubscription();
           } else {
             localStorage.removeItem("januzen_token");
             localStorage.removeItem("januzen_user");
@@ -277,10 +288,9 @@ export default function App() {
     async function loadFeatured() {
       incrementProgressTo(55);
       try {
-        const res = await fetch("/api/products?featured=true");
-        if (res.ok) {
-          const data = await res.json();
-          setFeaturedProducts(data.products || []);
+        const data = await cachedFetchJson<{ products?: Product[] }>("/api/products?featured=true", { ttlMs: 60_000 });
+        if (data?.products) {
+          setFeaturedProducts(data.products);
         }
       } catch (err) {
         console.error("Failed to load featured products index:", err);
@@ -293,7 +303,7 @@ export default function App() {
     loadFeatured();
   }, []);
 
-  // Parse URL search parameters on mount for direct invoice routing (e.g. from QR Codes)
+  // Direct invoice URL parameter parsing (QR Codes)
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const pageParam = params.get("page");
@@ -303,7 +313,7 @@ export default function App() {
     }
   }, []);
 
-  // Listen for Service Worker navigation requests and background/foreground push notifications
+  // Service Worker messages
   React.useEffect(() => {
     const handleSwMessage = (event: MessageEvent) => {
       if (!event.data) return;
@@ -314,28 +324,26 @@ export default function App() {
           path = u.pathname + u.search;
         } catch (e) {}
         if (path.startsWith("/orders") || path.includes("orders")) {
-          setNav({ page: "orders" });
+          setNav({ page: "orders", params: {} });
         } else if (path.includes("tab=security") || path.includes("otp") || path.includes("security")) {
           setNav({ page: "profile", params: { tab: "security" } });
         } else if (path.includes("tab=support") || path.includes("chat") || path.includes("support")) {
           setNav({ page: "profile", params: { tab: "support" } });
         } else if (path.startsWith("/profile")) {
-          setNav({ page: "profile" });
+          setNav({ page: "profile", params: {} });
         } else if (path.startsWith("/admin") || path.includes("admin")) {
-          setNav({ page: "admin" });
+          setNav({ page: "admin", params: {} });
         } else if (path.startsWith("/delivery")) {
-          setNav({ page: "delivery-hub" });
-        } else if (path.includes("shop") || path.includes("medicals")) {
-          setNav({ page: "medicals" });
-        } else if (path.includes("stationery")) {
-          setNav({ page: "stationery" });
-        } else if (path.includes("zenora") || path.includes("levra")) {
-          setNav({ page: "levra" });
+          setNav({ page: "delivery", params: {} });
+        } else if (path.includes("shop") || path.includes("stationery")) {
+          setNav({ page: "stationery", params: {} });
+        } else if (path.includes("levra")) {
+          setNav({ page: "levra", params: {} });
         }
       } else if (event.data.type === "PUSH_RECEIVED" && event.data.data) {
         const d = event.data.data;
         const title = d.title ? (d.title.startsWith("JANUZEN") ? d.title : `JANUZEN | ${d.title}`) : "JANUZEN Alert";
-        showToastMsg(`🔔 ${title}: ${d.body || ""}`);
+        showToastMsg(`${title}: ${d.body || ""}`, "info");
       }
     };
 
@@ -350,99 +358,112 @@ export default function App() {
     };
   }, []);
 
-  // Lightweight background sync when switching pages of the portal (completely non-blocking)
+  // Throttled background sync on navigation (avoid re-fetching on every rapid route click)
+  const lastNavSyncRef = React.useRef<number>(Date.now());
   React.useEffect(() => {
-    if (sessionLoading) return;
+    if (sessionLoading || isRateLimited()) return;
+    const now = Date.now();
+    if (now - lastNavSyncRef.current < 120_000) return;
+    lastNavSyncRef.current = now;
 
     async function syncData() {
       const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
       if (savedToken) {
         try {
           const res = await fetch("/api/auth/profile", {
-            headers: { "Authorization": `Bearer ${savedToken}` }
+            headers: { Authorization: `Bearer ${savedToken}` }
           });
+          if (res.status === 429) {
+            markRateLimited(60_000);
+            return;
+          }
           if (res.ok) {
             const data = await res.json();
-            setCurrentUser(data.user);
+            if (data.user) {
+              setCurrentUser(prev =>
+                prev && prev.id === data.user.id && prev.role === data.user.role && prev.name === data.user.name && prev.email === data.user.email
+                  ? prev
+                  : data.user
+              );
+            }
           }
         } catch (e) {}
       }
-      try {
-        const res = await fetch("/api/products?featured=true");
-        if (res.ok) {
-          const data = await res.json();
-          setFeaturedProducts(data.products || []);
-        }
-      } catch (e) {}
     }
-
     syncData();
-  }, [nav.page]);
+  }, [nav.page, sessionLoading]);
 
-  // GSAP View Change Transition
+  // Subtle view change transition + ScrollTrigger refresh so footer/sections never stay stale
   React.useEffect(() => {
     gsap.fromTo(
       ".gsap-page-container",
-      { opacity: 0, y: 15 },
-      { opacity: 1, y: 0, duration: 0.5, ease: "power2.out", clearProps: "all" }
+      { opacity: 0.9, y: 8 },
+      {
+        opacity: 1,
+        y: 0,
+        duration: 0.28,
+        ease: "power2.out",
+        clearProps: "transform,opacity",
+        onComplete: () => {
+          ScrollTrigger.refresh();
+        },
+      }
     );
   }, [nav.page]);
 
-  // Dynamic SEO Page Title & Metadata switcher
+  // Dynamic SEO Title & Metadata
   React.useEffect(() => {
-    let titleStr = "JANUZEN Global LLP | Premium Pharmaceuticals & Office Stationery";
-    let descContent = "Official portal of JANUZEN Global LLP, hosting two premier divisions: Nuthan Medicals (clinical essentials & diagnostics) and JA Stationery (expert notebooks, diaries).";
+    let titleStr = "Januzen LLP | JA Stationery & Levra Essentials";
+    let descContent = "Official store of Januzen LLP featuring JA Stationery (notebooks, diaries, office supplies) and Levra Essentials (home & everyday living).";
 
-    switch(nav.page) {
+    switch (nav.page) {
       case "home":
-        titleStr = "JANUZEN Global LLP | Care Diagnostics & Premium Corporate Office Supplies";
-        descContent = "Home of Januzen Global LLP. Managing two trusted entities: Nuthan Medicals (healthcare, surgical kits, tablets) and JA Stationery (registers, planners, luxury diaries). Founded by Vinuthan Reddy Kongara.";
-        break;
-      case "medicals":
-        titleStr = "Nuthan Medicals | Authentic Clinical Pharmaceuticals & Diagnostics by JANUZEN";
-        descContent = "Explore Nuthan Medicals. Certified pharmaceuticals, professional nebulizers, authentic surgical tools, clinical devices, and consumer health items.";
+        titleStr = "Januzen LLP | JA Stationery & Levra Essentials";
+        descContent = "Shop curated office stationery from JA Stationery and reliable home essentials from Levra Essentials. Fast dispatch from Hyderabad with GST invoicing.";
         break;
       case "stationery":
-        titleStr = "JA Stationery | Curated Office Calendars, Leather Diaries & Writing Books";
-        descContent = "Explore JA Stationery. Luxury leather business diaries, executive academic planners, customized corporate stationery notebooks, and high-caliber stationery items.";
+        titleStr = "JA Stationery | Januzen LLP";
+        descContent = "Explore JA Stationery by Januzen LLP: hardcover notebooks, executive planners, office paper, and everyday writing tools.";
         break;
       case "levra":
-      case "zenora":
-        titleStr = "Levra Essentials | Everyday Home, Kitchen & Cleaning Essentials by JANUZEN";
-        descContent = "Explore Levra Essentials. Premium household products, bio-friendly cleaning supplies, kitchen tools, and daily personal-use necessities.";
+        titleStr = "Levra Essentials | Januzen LLP";
+        descContent = "Explore Levra Essentials by Januzen LLP: household utilities, kitchen tools, and cleaning supplies for modern homes.";
         break;
       case "product-detail":
-        titleStr = "Premium Catalog Item | JANUZEN Global LLP";
-        descContent = "View details and pricing specifications for this authenticated product in the JANUZEN Global corporate inventory list.";
+        titleStr = "Product Details | Januzen LLP";
+        descContent = "View specifications, pricing, and availability for items from Januzen LLP.";
         break;
       case "cart":
-        titleStr = "Shopping Bag | JANUZEN Global Supply Channel";
-        descContent = "Review clinical health kits or elegant office planners before finalizing your order securely.";
+        titleStr = "Shopping Cart | Januzen LLP";
+        descContent = "Review your selected stationery and home essentials before checkout.";
         break;
       case "checkout":
-        titleStr = "Secure Gateway Billing | JANUZEN Global LLP";
-        descContent = "Submit your corporate address, tax identification inputs, and perform seamless UPI or Netbanking transactions safely.";
+        titleStr = "Checkout | Januzen LLP";
+        descContent = "Complete your order securely with UPI, cards, netbanking, or cash on delivery.";
         break;
       case "about":
-        titleStr = "Our Historic Footprint & Board of Trustees | JANUZEN Global LLP";
-        descContent = "Trace JANUZEN Global's evolution from a single custom apothecary in 2005 to a global enterprise partnership serving multiple public divisions.";
+        titleStr = "About Us | Januzen LLP";
+        descContent = "Learn about Januzen LLP and our two product divisions: JA Stationery and Levra Essentials.";
         break;
       case "contact":
-        titleStr = "Get In Touch with Nuthan Medicals & JA Stationery | Official LLP Helpdesk";
-        descContent = "Contact the corporate office of Januzen Global LLP at team@januzen.in or direct phone desk inquiries. Address, locations, and live ticket support.";
+        titleStr = "Contact Us | Januzen LLP";
+        descContent = "Reach Januzen LLP at team@januzen.in or +91 96665 88553 for support and corporate bulk orders.";
         break;
       case "login":
-        titleStr = "Secure Member Access | JANUZEN Corporate Portal";
-        descContent = "Access customized bulk order tiering, check wishlist records, or track dispatch items inside JANUZEN client area.";
+        titleStr = "Sign In | Januzen LLP";
+        descContent = "Sign in to manage your orders, saved wishlist, and delivery addresses.";
         break;
       case "admin":
-        titleStr = "Admin Telemetry Dashboard | JANUZEN Internal Core";
+        titleStr = "Admin Dashboard | Januzen LLP";
         break;
       case "orders":
-        titleStr = "Your Orders Telemetry | JANUZEN Global";
+        titleStr = "Order History | Januzen LLP";
         break;
       case "profile":
-        titleStr = "Your Commercial Profile Settings | JANUZEN Global";
+        titleStr = "My Account | Januzen LLP";
+        break;
+      case "live-tracking":
+        titleStr = "Track Order | Januzen LLP";
         break;
     }
 
@@ -459,24 +480,29 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
     setTimeout(() => {
       setPageLoading(false);
-    }, 450);
+    }, 180);
   };
 
-  const handleThemeChange = (newTheme: "light" | "dark" | "emerald" | "amber" | "device") => {
+  const handleThemeChange = (newTheme: "light" | "dark") => {
+    const root = document.documentElement;
+    root.classList.add("theme-transitioning");
     setTheme(newTheme);
     localStorage.setItem("januzen_theme", newTheme);
+    window.setTimeout(() => {
+      root.classList.remove("theme-transitioning");
+    }, 320);
   };
 
-  const addToast = React.useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
+  const addToast = React.useCallback((message: string, type: "success" | "error" | "info" = "info") => {
     const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
+      setToasts(prev => prev.filter(t => t.id !== id));
+    }, 3800);
   }, []);
 
   const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    setToasts(prev => prev.filter(t => t.id !== id));
   };
 
   React.useEffect(() => {
@@ -486,33 +512,27 @@ export default function App() {
     };
   }, [addToast]);
 
-  const showToastMsg = (msg: string, type: 'success' | 'error' | 'info' = 'info') => {
+  const showToastMsg = (msg: string, type: "success" | "error" | "info" = "info") => {
     let finalType = type;
-    if (msg.includes("⚠️") || msg.toLowerCase().includes("fail") || msg.toLowerCase().includes("error") || msg.toLowerCase().includes("unable")) {
+    if (msg.toLowerCase().includes("fail") || msg.toLowerCase().includes("error") || msg.toLowerCase().includes("unable")) {
       finalType = "error";
-    } else if (msg.toLowerCase().includes("success") || msg.toLowerCase().includes("welcome") || msg.includes("❤️") || msg.toLowerCase().includes("added") || msg.toLowerCase().includes("complete")) {
+    } else if (msg.toLowerCase().includes("success") || msg.toLowerCase().includes("welcome") || msg.toLowerCase().includes("added") || msg.toLowerCase().includes("saved")) {
       finalType = "success";
     }
     addToast(msg, finalType);
   };
 
+  // Service Worker lifecycle & push listener (mounted once)
   React.useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-
-    // Check and refresh web push subscription on app boot (crucial for standalone Add-to-Home-Screen PWAs)
-    checkAndRefreshSubscription(currentUser);
-    verifyAndRefreshSubscription();
-
-    // Setup PWA version controller (reloads app once when new SW activates)
     const cleanupSWControl = setupServiceWorkerVersionControl(() => {
-      checkAndRefreshSubscription(currentUser);
+      checkAndRefreshSubscription(currentUserId || undefined);
     });
 
-    // Handle PWA push notification in-app toast
     const handlePushMessage = (event: MessageEvent) => {
       if (event.data?.type === "PUSH_RECEIVED") {
         const { title, body } = event.data.data;
-        showToastMsg(`${title}: ${body}`);
+        showToastMsg(`${title}: ${body}`, "info");
       }
     };
     navigator.serviceWorker.addEventListener("message", handlePushMessage);
@@ -521,39 +541,49 @@ export default function App() {
       cleanupSWControl();
       navigator.serviceWorker.removeEventListener("message", handlePushMessage);
     };
-  }, [currentUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Verify push subscription at most once per signed-in user ID (with session cooldown inside push.ts)
+  const syncedPushUserRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!currentUserId || sessionLoading) return;
+    if (syncedPushUserRef.current === currentUserId) return;
+    syncedPushUserRef.current = currentUserId;
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    checkAndRefreshSubscription(currentUserId);
+    verifyAndRefreshSubscription();
+  }, [currentUserId, sessionLoading]);
 
   // --- CART MANAGEMENT ---
   const handleAddToBag = (product: Product, qty: number = 1, selectedOption?: ProductOption) => {
     if (product.stock === 0) {
-      showToastMsg("⚠️ Item is currently out of stock!");
+      showToastMsg("This item is currently out of stock.", "error");
       return;
     }
 
-    // Push notification opt-in prompt — triggered naturally on first add-to-cart
     if (typeof window !== "undefined" && !localStorage.getItem("januzen_push_asked")) {
       localStorage.setItem("januzen_push_asked", "true");
-      subscribeToPush(currentUser?.id || undefined).catch((e) => {
+      subscribeToPush(currentUser?.id || undefined).catch(e => {
         console.error("[PUSH] Subscription trigger failed:", e);
       });
     }
 
-    setCart((prev) => {
-      const index = prev.findIndex((item) => item.product.id === product.id && item.selectedOption?.name === selectedOption?.name);
+    setCart(prev => {
+      const index = prev.findIndex(item => item.product.id === product.id && item.selectedOption?.name === selectedOption?.name);
       if (index > -1) {
         const currentQty = prev[index].quantity;
         const newQty = Math.min(currentQty + qty, product.stock);
         const updated = [...prev];
         updated[index] = { ...prev[index], quantity: newQty };
-        
         if (newQty === currentQty) {
-          showToastMsg(`Quantity is already capped at maximum stock level of ${product.stock}.`);
+          showToastMsg(`Maximum available stock (${product.stock}) is already in your cart.`, "info");
         } else {
-          showToastMsg(`Updated bag: ${product.name} count. Qty: ${newQty}`);
+          showToastMsg(`Updated ${product.name} quantity to ${newQty}.`, "success");
         }
         return updated;
       } else {
-        showToastMsg(`Added to bag: ${product.name}!`);
+        showToastMsg(`Added ${product.name} to cart.`, "success");
         return [...prev, { product, quantity: qty, selectedOption }];
       }
     });
@@ -561,21 +591,21 @@ export default function App() {
   };
 
   const handleUpdateCartQty = (productId: string, quantity: number, optionName?: string) => {
-    setCart((prev) => {
-      return prev.map((item) => {
+    setCart(prev =>
+      prev.map(item => {
         if (item.product.id === productId && (!optionName || item.selectedOption?.name === optionName)) {
           const clamped = Math.max(1, Math.min(quantity, item.product.stock));
           return { ...item, quantity: clamped };
         }
         return item;
-      });
-    });
+      })
+    );
   };
 
   const handleRemoveCartItem = (productId: string, optionName?: string) => {
-    setCart((prev) => {
-      const filtered = prev.filter((item) => !(item.product.id === productId && (!optionName || item.selectedOption?.name === optionName)));
-      showToastMsg("Removed item from shopping bag.");
+    setCart(prev => {
+      const filtered = prev.filter(item => !(item.product.id === productId && (!optionName || item.selectedOption?.name === optionName)));
+      showToastMsg("Removed item from cart.", "info");
       return filtered;
     });
   };
@@ -588,7 +618,7 @@ export default function App() {
   const handleLoginSuccess = (user: User, token: string) => {
     setCurrentUser(user);
     syncServiceWorkerToken(token);
-    showToastMsg(`Welcome back, ${user.name}!`);
+    showToastMsg(`Welcome back, ${user.name}!`, "success");
   };
 
   const handleLogout = () => {
@@ -598,70 +628,97 @@ export default function App() {
     sessionStorage.removeItem("januzen_user");
     setCurrentUser(null);
     syncServiceWorkerToken(null);
-    showToastMsg("Logged out of session. Safe travels!");
+    showToastMsg("Signed out successfully.", "info");
     handleNavigate("home");
   };
 
   const cartTotalCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const showFooter = !["admin", "live-tracking"].includes(nav.page);
+
+  const announcementText =
+    marquee ||
+    (seasonal.christmasMode
+      ? "Season's Greetings from JANUZEN • Free delivery above ₹1,000 across Hyderabad • Thoughtful stationery & home gifts with GST invoicing"
+      : "Free delivery on orders above ₹1,000 across Hyderabad • GST invoicing on corporate orders");
 
   return (
-    <div className={`min-h-screen flex flex-col mode-${resolvedTheme} transition-colors duration-300 w-full`}>
+    <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col bg-canvas text-ink transition-colors duration-200">
+      {/* Lightweight Canvas Snowfall & Optional Desktop Snowflake Cursor Trail */}
+      <SnowfallCanvas
+        enabled={seasonal.christmasMode && seasonal.snowfallEnabled}
+        theme={theme}
+      />
+      <FestiveCursorTrail
+        enabled={seasonal.christmasMode && seasonal.festiveCursorEnabled}
+        theme={theme}
+      />
+      <PeekingSanta
+        enabled={
+          seasonal.christmasMode &&
+          seasonal.peekingSantaEnabled &&
+          !["admin", "checkout", "live-tracking", "invoice"].includes(nav.page)
+        }
+        offers={seasonal.santaOffers}
+        onNavigate={handleNavigate}
+      />
+
       {sessionLoading && (
-        <div 
-          className={`fixed inset-0 z-50 transition-all duration-700 ease-in-out ${
-            loaderFadeOut ? "opacity-0 pointer-events-none scale-102 blur-sm" : "opacity-100"
-          }`}
-        >
-          <OfficialLoader fullScreen={true} progress={loadProgress} />
-        </div>
+        <GlobalLoader
+          fullScreen={true}
+          progress={loadProgress}
+          fadeOut={loaderFadeOut}
+        />
       )}
 
-      {/* 📢 Dynamic Scrolling Marquee Announcement Banner */}
-      {marquee && (
-        <div className="w-full bg-slate-900 text-amber-300 py-1.5 border-b border-slate-800 overflow-hidden relative z-50 flex items-center h-8 select-none">
-          <div 
-            className="animate-marquee flex w-max"
-            style={{ animationDuration: `${marqueeSpeed}s` }}
+      {/* Promotional Announcement Bar — compact, centered, soft edge mask, zero harsh clipping */}
+      <div
+        className={`relative z-50 flex h-8 w-full select-none items-center justify-center overflow-hidden ${
+          seasonal.christmasMode
+            ? "bg-gradient-to-r from-[#176B50] via-[#1B3F52] to-[#9E2F36] text-white"
+            : "bg-primary text-primary-fg"
+        }`}
+      >
+        <div className="announcement-mask flex h-full w-full items-center overflow-hidden">
+          <div
+            className="animate-marquee flex w-max items-center"
+            style={{ animationDuration: `${Math.max(22, marqueeSpeed)}s` }}
           >
-            <div className="font-mono text-[10px] font-bold tracking-wider flex items-center gap-6 whitespace-nowrap pr-6">
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
+            <div className="flex items-center gap-6 whitespace-nowrap px-4 text-[11px] sm:text-xs font-medium tracking-[0.01em] leading-none">
+              <span>{announcementText}</span>
+              <span className="opacity-55">{seasonal.christmasMode ? "✦" : "•"}</span>
+              <span>{announcementText}</span>
+              <span className="opacity-55">{seasonal.christmasMode ? "✦" : "•"}</span>
+              <span>{announcementText}</span>
+              <span className="opacity-55">{seasonal.christmasMode ? "✦" : "•"}</span>
             </div>
-            <div className="font-mono text-[10px] font-bold tracking-wider flex items-center gap-6 whitespace-nowrap pr-6" aria-hidden="true">
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
-              <span>⚡ ANNOUNCEMENT: {marquee} ⚡</span>
-              <span className="opacity-40">|</span>
+            <div
+              className="flex items-center gap-6 whitespace-nowrap px-4 text-[11px] sm:text-xs font-medium tracking-[0.01em] leading-none"
+              aria-hidden="true"
+            >
+              <span>{announcementText}</span>
+              <span className="opacity-55">{seasonal.christmasMode ? "✦" : "•"}</span>
+              <span>{announcementText}</span>
+              <span className="opacity-55">{seasonal.christmasMode ? "✦" : "•"}</span>
+              <span>{announcementText}</span>
+              <span className="opacity-55">{seasonal.christmasMode ? "✦" : "•"}</span>
             </div>
           </div>
         </div>
-      )}
+      </div>
 
-      {/* 🌟 Header Menu */}
+      {/* Main Sticky Header */}
       <Navbar
         currentView={nav.page}
         onNavigate={handleNavigate}
         currentUser={currentUser}
         onLogout={handleLogout}
         cartCount={cartTotalCount}
+        wishlistCount={wishlistProductIds.length}
+        onWishlistClick={() =>
+          currentUser
+            ? handleNavigate("profile", { tab: "wishlist" })
+            : handleNavigate("login", { redirectAfter: "profile", redirectParams: { tab: "wishlist" } })
+        }
         theme={theme}
         onThemeChange={handleThemeChange}
         onCartClick={() => setSideCartOpen(true)}
@@ -670,7 +727,7 @@ export default function App() {
         isInstallable={isInstallable}
       />
 
-      {/* 🔮 Side-Cart Slider Drawer (GSAP-powered entry and micro-animations) */}
+      {/* Slide-out Cart Drawer */}
       <SideCartDrawer
         isOpen={sideCartOpen}
         onClose={() => setSideCartOpen(false)}
@@ -680,28 +737,23 @@ export default function App() {
         onNavigate={handleNavigate}
       />
 
-      {/* Main visual view renders wrapped with complete brand Suspense or loading transitions */}
-      <main className="relative flex-grow gsap-page-container">
+      {/* Main Page Content */}
+      <main className="relative z-10 flex-grow gsap-page-container">
         {pageLoading && (
-          <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#050C16]/80 backdrop-blur-md transition-all duration-300">
-            <div className="text-center space-y-4">
-              <div className="relative flex items-center justify-center">
-                <div className="w-12 h-12 border-4 border-[#0F9B8E] border-t-transparent rounded-full animate-spin"></div>
-                <div className="absolute w-6 h-6 border-4 border-amber-500 border-b-transparent rounded-full animate-spin" style={{ animationDirection: "reverse" }}></div>
-              </div>
-              <p className="text-xs font-mono text-slate-300 tracking-[0.2em] uppercase animate-pulse">
-                Accessing {nav.page} database...
-              </p>
-            </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-x-0 top-0 z-[60] h-[2.5px] overflow-hidden bg-transparent"
+          >
+            <div className="loader-indeterminate h-full w-1/3 bg-gradient-to-r from-[#167D85] to-[#E5A34B] dark:from-[#36A6A0] dark:to-[#F0B95E]" />
           </div>
         )}
 
-        <Suspense fallback={
-          <OfficialLoader fullScreen={false} message="Streaming verified partner view modules..." />
-        }>
-          {!["home", "medicals", "stationery", "zenora", "levra", "product-detail", "cart", "checkout", "about", "contact", "login", "admin", "profile", "orders", "delivery", "invoice", "live-tracking"].includes(nav.page) && (
-            <Error404View 
-              onNavigate={handleNavigate} 
+        <Suspense
+          fallback={<GlobalLoader fullScreen={false} message="Loading…" />}
+        >
+          {!["home", "stationery", "levra", "product-detail", "cart", "checkout", "about", "contact", "login", "admin", "profile", "orders", "delivery", "invoice", "live-tracking"].includes(nav.page) && (
+            <Error404View
+              onNavigate={handleNavigate}
               searchedTerm={(nav.params && nav.params.query) || ""}
             />
           )}
@@ -710,17 +762,6 @@ export default function App() {
             <HomeView
               onNavigate={handleNavigate}
               featuredProducts={featuredProducts}
-              onAddToBag={handleAddToBag}
-              wishlistProductIds={wishlistProductIds}
-              onToggleWishlist={handleToggleWishlist}
-            />
-          )}
-
-          {nav.page === "medicals" && (
-            <ShopView
-              division="medicals"
-              initialSearch={nav.params?.search}
-              onNavigate={handleNavigate}
               onAddToBag={handleAddToBag}
               wishlistProductIds={wishlistProductIds}
               onToggleWishlist={handleToggleWishlist}
@@ -738,7 +779,7 @@ export default function App() {
             />
           )}
 
-          {(nav.page === "levra" || nav.page === "zenora") && (
+          {nav.page === "levra" && (
             <ShopView
               division="levra"
               initialSearch={nav.params?.search}
@@ -790,12 +831,13 @@ export default function App() {
           )}
 
           {nav.page === "admin" && <AdminDashboardView onNavigate={handleNavigate} />}
-          
+
           {nav.page === "profile" && (
             <ProfileView
               currentUser={currentUser}
+              initialTab={nav.params?.tab}
               onNavigate={handleNavigate}
-              onUpdateCurrentUser={(updatedUser) => setCurrentUser(updatedUser)}
+              onUpdateCurrentUser={updatedUser => setCurrentUser(updatedUser)}
               onAddToBag={handleAddToBag}
             />
           )}
@@ -829,67 +871,54 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Persistent delivery status tracking drawer */}
+      {showFooter && <Footer onNavigate={handleNavigate} />}
+
+      {/* Persistent delivery status tracking widget */}
       <DeliveryWidgetErrorBoundary>
         <Suspense fallback={null}>
           <LazyPersistentDeliveryWidget currentUser={currentUser} onNavigate={handleNavigate} />
         </Suspense>
       </DeliveryWidgetErrorBoundary>
 
-      {/* 📢 CUSTOM TOAST NOTIFICATION CONTAINER (BOTTOM RIGHT) */}
-      <style>{`
-        @keyframes toast-slide-in {
-          from {
-            opacity: 0;
-            transform: translateY(12px) scale(0.96);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-      `}</style>
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none select-none">
-        {toasts.map((t) => {
-          let bgClass = "bg-slate-900 border-slate-700/80 text-white";
-          let icon = "🎯";
-          
-          if (t.type === "success") {
-            bgClass = "bg-[#064e3b] border-emerald-600/50 text-emerald-100 shadow-emerald-950/40";
-            icon = "✅";
-          } else if (t.type === "error") {
-            bgClass = "bg-[#7f1d1d] border-red-600/50 text-red-100 shadow-red-950/40";
-            icon = "❌";
-          } else if (t.type === "info") {
-            bgClass = "bg-[#0f172a] border-slate-700 text-slate-100";
-            icon = "ℹ️";
-          }
+      {/* Toast Notifications */}
+      <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-full max-w-xs flex-col gap-2.5 px-4 sm:max-w-sm sm:px-0">
+        {toasts.map(t => {
+          const styleClass =
+            t.type === "success"
+              ? "border-success/35 bg-surface text-ink"
+              : t.type === "error"
+                ? "border-sale/40 bg-surface text-ink"
+                : "border-line bg-surface text-ink";
+          const dotClass =
+            t.type === "success"
+              ? "bg-success"
+              : t.type === "error"
+                ? "bg-sale"
+                : "bg-primary";
 
           return (
             <div
               key={t.id}
-              className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-lg leading-normal transition-all duration-300 ${bgClass}`}
-              style={{
-                animation: "toast-slide-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards"
-              }}
+              className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-lg animate-fade-in-up ${styleClass}`}
             >
-              <span className="text-sm shrink-0 mt-0.5">{icon}</span>
-              <div className="flex-1 text-xs font-mono font-bold whitespace-pre-line leading-relaxed">
+              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+              <div className="flex-1 whitespace-pre-line text-xs font-medium leading-relaxed text-ink">
                 {t.message}
               </div>
               <button
+                type="button"
                 onClick={() => removeToast(t.id)}
-                className="shrink-0 p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                title="Dismiss message"
+                className="shrink-0 cursor-pointer rounded p-0.5 text-muted hover:bg-surface-muted hover:text-ink"
+                aria-label="Dismiss notification"
               >
-                <span className="text-[10px] font-sans">✕</span>
+                <span className="text-xs">✕</span>
               </button>
             </div>
           );
         })}
       </div>
 
-      {/* 📱 PWA Add to Home Screen Instructions Modal */}
+      {/* PWA Install Modal & Banner */}
       <PWAInstallModal
         isOpen={showInstructionsModal}
         onClose={() => setShowInstructionsModal(false)}
@@ -898,7 +927,6 @@ export default function App() {
         isIOS={isIOS}
       />
 
-      {/* 📱 Floating PWA Download / Add to Home Screen Banner */}
       <PWAInstallBanner
         isInstallable={isInstallable}
         isInstalled={isInstalled}

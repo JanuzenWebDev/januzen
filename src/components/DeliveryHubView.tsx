@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { Order } from "../types";
 import { io } from "socket.io-client";
+import { isRateLimited, markRateLimited, SAFE_SOCKET_OPTIONS } from "../lib/apiCache";
 
 interface DeliveryHubViewProps {
   currentUser?: any;
@@ -21,7 +22,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
         </div>
         <h3 className="font-serif text-xl font-bold text-slate-950">Administrative Authorization Needed</h3>
         <p className="text-sm text-slate-600 leading-relaxed">
-          The delivery tracking and dispatch portal is restricted strictly to active administrators and authenticated logistics handlers of JANUZEN Global LLP.
+          The delivery tracking and dispatch portal is restricted strictly to active administrators and authenticated logistics handlers of Januzen LLP.
         </p>
         <div className="flex flex-col sm:flex-row gap-2 pt-2 justify-center">
           {onNavigate && (
@@ -35,7 +36,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
           {onNavigate && !currentUser && (
             <button
               onClick={() => onNavigate("login", { redirectAfter: "delivery" })}
-              className="flex items-center justify-center gap-2 bg-[#0F9B8E] hover:bg-[#0C7C72] text-white px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer"
+              className="flex items-center justify-center gap-2 bg-[#245B7A] hover:bg-[#1D4C66] text-white px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer"
             >
               <LogIn className="h-4 w-4" /> Portal Access
             </button>
@@ -64,7 +65,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
   const socketRef = React.useRef<any>(null);
 
   React.useEffect(() => {
-    socketRef.current = io();
+    socketRef.current = io(SAFE_SOCKET_OPTIONS);
     return () => {
       if (socketRef.current) {
         socketRef.current.disconnect();
@@ -224,9 +225,14 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
   };
 
   const loadAllOrders = async (quiet = false) => {
+    if (quiet && isRateLimited()) return;
     if (!quiet) setLoading(true);
     try {
       const res = await fetch("/api/orders-delivery");
+      if (res.status === 429) {
+        markRateLimited(60_000);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         // sort descending
@@ -243,11 +249,12 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
   React.useEffect(() => {
     loadAllOrders();
     loadDeliveryPartners();
-    // Auto refresh active dispatches every 4 seconds to maintain coordination
+    // Auto refresh active dispatches every 60 seconds when visible
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (isRateLimited()) return;
       loadAllOrders(true);
-      loadDeliveryPartners();
-    }, 4000);
+    }, 60_000);
     return () => clearInterval(interval);
   }, []);
 
@@ -338,7 +345,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
       
       {/* Visual Header */}
-      <div className="bg-[#0D1B2A] text-white p-8 sm:p-10 rounded-3xl relative overflow-hidden shadow-lg">
+      <div className="bg-[#182A3A] text-white p-8 sm:p-10 rounded-3xl relative overflow-hidden shadow-lg">
         <div className="absolute right-0 top-0 bottom-0 opacity-10 flex items-center justify-center p-8 select-none pointer-events-none">
           <Truck className="h-64 w-64 rotate-12" />
         </div>
@@ -359,16 +366,16 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
       {/* Row 1: Delivery Personnel Contact Directory */}
       <div className="space-y-4">
         <div>
-          <span className="text-xs font-mono uppercase tracking-widest text-[#D4820A] font-bold">REPRESENTATIVE CONTACT ROSTER</span>
-          <h2 className="font-serif text-2xl font-black text-[#0D1B2A] mt-1">Authorized Courier Officers</h2>
-          <p className="text-xs text-gray-500 mt-1">Available for emergency dispatch calls, pharmaceutical shipping controls, and stationaries cargo logistics.</p>
+          <span className="text-xs font-mono uppercase tracking-widest text-[#E5A63B] font-bold">REPRESENTATIVE CONTACT ROSTER</span>
+          <h2 className="font-serif text-2xl font-black text-[#182A3A] mt-1">Authorized Courier Officers</h2>
+          <p className="text-xs text-gray-500 mt-1">Available for priority dispatch calls, household essentials delivery, and stationery cargo logistics.</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {deliveryPartners.map((member, i) => (
             <div key={i} className="bg-white border border-gray-150 rounded-2xl p-5 hover:shadow-md transition-all space-y-4 relative overflow-hidden">
               <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-full bg-[#0D1B2A] text-white font-mono font-black text-xs flex items-center justify-center uppercase shadow-sm">
+                <div className="h-10 w-10 rounded-full bg-[#182A3A] text-white font-mono font-black text-xs flex items-center justify-center uppercase shadow-sm">
                   {member.avatar}
                 </div>
                 <div>
@@ -394,7 +401,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
                 }`}>
                   ● {member.status}
                 </span>
-                <span className="text-[10px] text-gray-400">Nuthan Dispatch Staff</span>
+                <span className="text-[10px] text-gray-400">Januzen Logistics Staff</span>
               </div>
             </div>
           ))}
@@ -405,8 +412,8 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <span className="text-xs font-mono uppercase tracking-widest text-[#D4820A] font-bold">REAL-TIME SHIPMENT REGISTRY</span>
-            <h2 className="font-serif text-2xl font-black text-[#0D1B2A] mt-1">Live Parcel Dispatch Board</h2>
+            <span className="text-xs font-mono uppercase tracking-widest text-[#E5A63B] font-bold">REAL-TIME SHIPMENT REGISTRY</span>
+            <h2 className="font-serif text-2xl font-black text-[#182A3A] mt-1">Live Parcel Dispatch Board</h2>
             <p className="text-xs text-gray-500 mt-1 font-sans">
               Click status update buttons to notify clients and dynamically change shipment stages from placed state to delivered.
             </p>
@@ -445,7 +452,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
 
         {loading ? (
           <div className="py-20 text-center space-y-2">
-            <Loader2 className="h-8 w-8 animate-spin text-[#0D1B2A] mx-auto" />
+            <Loader2 className="h-8 w-8 animate-spin text-[#182A3A] mx-auto" />
             <p className="text-xs text-gray-400 font-mono">Synchronizing consignment manifest...</p>
           </div>
         ) : activeDispatches.length === 0 ? (
@@ -465,8 +472,8 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
                     {/* Top Bar of Card */}
                     <div className="bg-slate-50 border-b border-gray-100 p-4 sm:px-6 flex justify-between items-baseline">
                       <div>
-                        <span className="text-[10px] uppercase font-mono tracking-widest text-[#D4820A] font-bold">CONSIGNMENT RECORD</span>
-                        <h4 className="font-mono text-xs font-bold text-[#0D1B2A]">{order.orderId}</h4>
+                        <span className="text-[10px] uppercase font-mono tracking-widest text-[#E5A63B] font-bold">CONSIGNMENT RECORD</span>
+                        <h4 className="font-mono text-xs font-bold text-[#182A3A]">{order.orderId}</h4>
                       </div>
                       <span className={`text-[10px] font-mono font-bold uppercase rounded p-1 px-2 ${
                         order.status.toLowerCase() === "delivered" 
@@ -540,7 +547,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
                         <div className="mt-4 p-4.5 bg-slate-50 border border-gray-200 rounded-2xl space-y-3.5">
                           <div className="flex justify-between items-center">
                             <p className="text-[10px] text-gray-900 font-mono font-black uppercase tracking-wider flex items-center gap-1.5">
-                              <Compass className="h-4 w-4 text-[#0F9B8E] animate-spin" />
+                              <Compass className="h-4 w-4 text-[#245B7A] animate-spin" />
                               📡 LIVE GPS POSITION TRANSMISSION
                             </p>
                             <span className={`text-[9px] font-mono font-bold uppercase rounded px-2 py-0.5 ${

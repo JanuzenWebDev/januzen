@@ -158,7 +158,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
         selectedProtocol === "card"
           ? `Cards (ending in ${cardNo.slice(-4) || "4111"})`
           : selectedProtocol === "upi"
-          ? `UPI (${upiId || "vinuthan@upi"})`
+          ? `UPI (${upiId || "customer@upi"})`
           : selectedProtocol === "netbanking"
           ? `Netbanking (${selectedBank})`
           : selectedProtocol === "wallet"
@@ -319,19 +319,19 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
         <div ref={modalRef} tabIndex={-1} className="pointer-events-auto outline-none bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden border border-slate-200 flex flex-col shrink-0 max-h-[92vh]">
         
         {/* Gateway Header */}
-        <div className="bg-[#0b1b36] text-white p-5 flex justify-between items-center border-b border-slate-800">
+        <div className="bg-[#245B7A] text-white p-5 flex justify-between items-center border-b border-white/10">
           <div className="flex items-center gap-3">
-            <div className="bg-blue-600 h-10 w-10 rounded-xl flex items-center justify-center font-black font-serif italic text-white text-lg shadow-md">
+            <div className="bg-white/15 h-10 w-10 rounded-xl flex items-center justify-center font-black font-display text-white text-lg">
               R
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-sans font-black tracking-wide text-sm uppercase text-white">Razorpay</h3>
-                <span className="text-[10px] bg-blue-500/20 px-2 py-0.5 rounded-full text-blue-300 font-mono tracking-wider font-bold flex items-center gap-1">
-                  <Lock className="h-2.5 w-2.5 text-blue-400 inline" /> 256-Bit SSL
+                <h3 className="font-sans font-bold tracking-wide text-sm uppercase text-white">Razorpay</h3>
+                <span className="text-[10px] bg-white/15 px-2 py-0.5 rounded-full text-white/90 font-mono tracking-wider font-semibold flex items-center gap-1">
+                  <Lock className="h-2.5 w-2.5 text-white/80 inline" /> 256-Bit SSL
                 </span>
               </div>
-              <p className="text-xs text-slate-300 font-medium">JANUZEN LLP &bull; Healthcare & Stationery</p>
+              <p className="text-xs text-white/85 font-medium">Januzen LLP &bull; Stationery &amp; Essentials</p>
             </div>
           </div>
           <div className="text-right">

@@ -58,7 +58,7 @@ export function usePWAInstall() {
       setDeferredPrompt(null);
       setShowInstructionsModal(false);
       if (typeof (window as any).showToast === "function") {
-        (window as any).showToast("Januzen Global App installed to Home Screen! 🎉", "success");
+        (window as any).showToast("Januzen LLP App installed to Home Screen!", "success");
       }
     };
 
@@ -83,7 +83,7 @@ export function usePWAInstall() {
           setIsInstallable(false);
           setDeferredPrompt(null);
           if (typeof (window as any).showToast === "function") {
-            (window as any).showToast("Installing Januzen Global to your device...", "info");
+            (window as any).showToast("Installing Januzen LLP to your device...", "info");
           }
         } else {
           console.log("ℹ️ [PWA] User dismissed the install prompt");
