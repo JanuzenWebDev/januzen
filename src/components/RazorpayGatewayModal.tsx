@@ -20,6 +20,7 @@ import {
   Info
 } from "lucide-react";
 import { ShippingAddress } from "../types";
+import { getFirebaseIdToken } from "../lib/firebase";
 
 interface RazorpayGatewayModalProps {
   isOpen: boolean;
@@ -95,7 +96,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
     setStage("methods");
 
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       const orderedItems = cartItems.map(item => ({
         productId: item.product.id,
         quantity: item.quantity,
@@ -147,7 +148,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
     setStage("processing");
     setError("");
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       const orderedItems = cartItems.map(item => ({
         productId: item.product.id,
         quantity: item.quantity,
@@ -204,7 +205,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
   const handleSimulateDebitedUnconfirmed = async () => {
     setStage("processing");
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       await fetch("/api/razorpay/record-failure", {
         method: "POST",
         headers: {
@@ -226,7 +227,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
   const handleSimulateBankDecline = async () => {
     setStage("processing");
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       await fetch("/api/razorpay/record-failure", {
         method: "POST",
         headers: {
@@ -253,7 +254,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
     setLoading(true);
     setError("");
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       const res = await fetch("/api/razorpay/retry", {
         method: "POST",
         headers: {
@@ -283,7 +284,7 @@ export const RazorpayGatewayModal: React.FC<RazorpayGatewayModalProps> = ({
   const handleCheckStatus = async () => {
     setStatusCheckLoading(true);
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       const res = await fetch(`/api/razorpay/status/${paymentRecord.id}`, {
         headers: { "Authorization": `Bearer ${token}` }
       });

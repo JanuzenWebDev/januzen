@@ -21,6 +21,8 @@ import {
 import { Product, ProductOption } from "../types";
 import { getProductOptions } from "../utils/productOptions";
 import ProductCard from "./ProductCard";
+import { useAuth } from "../contexts/AuthContext";
+import { getFirebaseIdToken } from "../lib/firebase";
 
 interface ProductDetailViewProps {
   productId: string;
@@ -70,15 +72,7 @@ export default function ProductDetailView({
     }
   }, [productId, loadReviews]);
 
-  const loggedInUser = React.useMemo(() => {
-    try {
-      const uStr =
-        localStorage.getItem("januzen_user") || sessionStorage.getItem("januzen_user");
-      return uStr ? JSON.parse(uStr) : null;
-    } catch {
-      return null;
-    }
-  }, []);
+  const { user: loggedInUser } = useAuth();
 
   const handlePostReview = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,8 +80,7 @@ export default function ProductDetailView({
       (window as any).showToast?.("Please enter a review comment.", "error");
       return;
     }
-    const jwtToken =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const jwtToken = await getFirebaseIdToken();
     if (!jwtToken) {
       (window as any).showToast?.("You must be signed in to post a product review.", "error");
       return;

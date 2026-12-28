@@ -1,27 +1,42 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  safeLocalStorage as localStorage,
-  safeSessionStorage as sessionStorage,
-} from "../utils/storage";
+  ConfirmationResult,
+  RecaptchaVerifier,
+  createUserWithEmailAndPassword,
+  linkWithPhoneNumber,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  updateProfile,
+} from "firebase/auth";
 import {
-  User as UserIcon,
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
   Lock,
   Mail,
   Phone,
-  Book,
-  KeyRound,
-  HelpCircle,
+  ShieldCheck,
+  User as UserIcon,
 } from "lucide-react";
-import { User } from "../types";
+import type { User } from "../types";
 import { JanuzenLogo } from "./Logos";
-
-const SECURITY_QUESTIONS = [
-  "What was your childhood nickname?",
-  "What is your favorite book?",
-  "What was the name of your first school?",
-  "What city were you born in?",
-  "What is your favorite food?",
-];
+import {
+  applyAuthPersistence,
+  auth,
+  createRecaptchaVerifier,
+  getFirebaseErrorMessage,
+  getFirebaseIdToken,
+  googleProvider,
+  isFirebaseClientConfigured,
+  signOutFirebase,
+} from "../lib/firebase";
+import { normalizePhoneE164, maskPhoneNumber } from "../utils/phone";
+import { useAuth } from "../contexts/AuthContext";
 
 interface LoginViewProps {
   onLoginSuccess: (user: User, token: string) => void;
@@ -29,492 +44,1146 @@ interface LoginViewProps {
   navigationParams: Record<string, any>;
 }
 
+type AuthStep =
+  | "main"
+  | "verify-otp"
+  | "link-phone"
+  | "complete-profile"
+  | "forgot-password"
+  | "legacy-migrate";
+
+type MainTab = "login" | "signup";
+type LoginMethod = "otp" | "email";
+
+const OTP_COOLDOWN_SECONDS = 60;
+const RECAPTCHA_CONTAINER_ID = "januzen-firebase-recaptcha";
+
 export default function LoginView({
   onLoginSuccess,
   onNavigate,
   navigationParams,
 }: LoginViewProps) {
-  const [activeTab, setActiveTab] = React.useState<"login" | "register" | "recover">("login");
-  const [isAdminMode, setIsAdminMode] = React.useState(false);
-  const [loading, setLoading] = React.useState(false);
-  const [errorMessage, setErrorMessage] = React.useState("");
+  const { syncSession, needsPhoneVerification, needsProfileCompletion, firebaseUser } = useAuth();
 
-  const [name, setName] = React.useState("");
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
-  const [phone, setPhone] = React.useState("");
-  const [address, setAddress] = React.useState("");
-  const [rememberMe, setRememberMe] = React.useState(true);
-  const [adminKey, setAdminKey] = React.useState("");
+  const [tab, setTab] = useState<MainTab>(
+    navigationParams?.mode === "register" || navigationParams?.mode === "signup"
+      ? "signup"
+      : "login"
+  );
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>("otp");
+  const [step, setStep] = useState<AuthStep>(() => {
+    if (firebaseUser && needsPhoneVerification) return "link-phone";
+    if (firebaseUser && needsProfileCompletion) return "complete-profile";
+    return "main";
+  });
 
-  const [securityQuestion, setSecurityQuestion] = React.useState(SECURITY_QUESTIONS[0]);
-  const [securityAnswer, setSecurityAnswer] = React.useState("");
-  const [recoveryStep, setRecoveryStep] = React.useState<1 | 2>(1);
-  const [newPassword, setNewPassword] = React.useState("");
-  const [retrievedQuestion, setRetrievedQuestion] = React.useState("");
-  const [recoverySuccess, setRecoverySuccess] = React.useState("");
+  // Shared form fields
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phoneInput, setPhoneInput] = useState("");
+  const [countryCode, setCountryCode] = useState("+91");
+  const [password, setPassword] = useState("");
+  const [legacyPassword, setLegacyPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setErrorMessage("");
-    setRecoverySuccess("");
+  // OTP state
+  const [otp, setOtp] = useState("");
+  const [otpMode, setOtpMode] = useState<"signin" | "link">("signin");
+  const [activePhoneE164, setActivePhoneE164] = useState("");
+  const [cooldown, setCooldown] = useState(0);
+  const confirmationRef = useRef<ConfirmationResult | null>(null);
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+  const pendingSignupNameRef = useRef<string>("");
+
+  // UI feedback
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recaptchaRef.current?.clear();
+      } catch {}
+      recaptchaRef.current = null;
+    };
+  }, []);
+
+  const resetMessages = () => {
+    setError("");
+    setSuccess("");
+  };
+
+  const getNormalizedPhone = (): string => {
+    const raw = phoneInput.trim();
+    if (!raw) return "";
+    if (raw.startsWith("+")) return normalizePhoneE164(raw, countryCode);
+    return normalizePhoneE164(`${countryCode}${raw.replace(/\D/g, "")}`, countryCode);
+  };
+
+  const ensureRecaptcha = (): RecaptchaVerifier => {
+    try {
+      recaptchaRef.current?.clear();
+    } catch {}
+    const verifier = createRecaptchaVerifier(RECAPTCHA_CONTAINER_ID);
+    recaptchaRef.current = verifier;
+    return verifier;
+  };
+
+  const finishWithBackendSync = async (extra?: { name?: string }) => {
+    const result = await syncSession(extra);
+
+    if (result.conflictCode === "LEGACY_ACCOUNT_EXISTS") {
+      setEmail(result.conflictEmail || email);
+      setStep("legacy-migrate");
+      setError(
+        result.error ||
+          "We found your existing JANUZEN account. Enter your previous password to verify ownership and link it securely."
+      );
+      return;
+    }
+
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+
+    if (result.user && !result.needsPhoneVerification) {
+      const token = (await getFirebaseIdToken(true)) || "";
+      if (result.signupBonusAwarded) {
+        setSuccess("Account verified! Your welcome bonus points have been credited.");
+      }
+      onLoginSuccess(result.user, token);
+      return;
+    }
+
+    if (result.needsPhoneVerification) {
+      setStep("link-phone");
+      setSuccess("Almost done! Please verify your mobile number to activate your account.");
+      return;
+    }
+
+    if (result.needsProfileCompletion) {
+      setStep("complete-profile");
+      setSuccess("Mobile verified! Please add your name and email to finish setup.");
+    }
+  };
+
+  // --- Send SMS OTP (Sign-In or Link-to-Current-User) ---
+  const sendPhoneOtp = async (mode: "signin" | "link", e164Phone: string) => {
+    if (!auth) {
+      setError("Firebase Authentication is not configured yet.");
+      return false;
+    }
+    if (!e164Phone) {
+      setError("Please enter a valid 10-digit mobile number.");
+      return false;
+    }
 
     try {
-      if (activeTab === "recover") {
-        if (recoveryStep === 1) {
-          const res = await fetch(
-            `/api/auth/security-question?email=${encodeURIComponent(email)}`
-          );
-          const data = await res.json();
-          if (res.ok) {
-            setRetrievedQuestion(data.securityQuestion);
-            setRecoveryStep(2);
-          } else {
-            setErrorMessage(data.error || "No registered account found with this email.");
-          }
-        } else {
-          const res = await fetch("/api/auth/recover-password", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email, securityAnswer, newPassword }),
-          });
-          const data = await res.json();
-          if (res.ok) {
-            setRecoverySuccess("Password reset successfully! Please sign in below.");
-            setActiveTab("login");
-            setRecoveryStep(1);
-            setSecurityAnswer("");
-            setNewPassword("");
-            setPassword("");
-          } else {
-            setErrorMessage(data.error || "Incorrect security answer. Please try again.");
-          }
-        }
-        setLoading(false);
-        return;
-      }
+      const verifier = ensureRecaptcha();
+      let confirmation: ConfirmationResult;
 
-      const endpoint = activeTab === "login" ? "/api/auth/login" : "/api/auth/register";
-      const payload: Record<string, any> = { email, password };
-
-      if (activeTab === "register") {
-        payload.name = name;
-        payload.phone = phone;
-        payload.address = address;
-        payload.securityQuestion = securityQuestion;
-        payload.securityAnswer = securityAnswer;
-        if (isAdminMode) {
-          payload.role = "admin";
-          payload.adminKey = adminKey;
-        } else {
-          payload.role = "customer";
-        }
-      }
-
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (res.ok) {
-        if (rememberMe) {
-          localStorage.setItem("januzen_token", data.token);
-          localStorage.setItem("januzen_user", JSON.stringify(data.user));
-        } else {
-          sessionStorage.setItem("januzen_token", data.token);
-          sessionStorage.setItem("januzen_user", JSON.stringify(data.user));
-        }
-
-        onLoginSuccess(data.user, data.token);
-
-        if (navigationParams.redirectAfter) {
-          onNavigate(navigationParams.redirectAfter);
-        } else {
-          onNavigate(data.user.role === "admin" ? "admin" : "home");
-        }
+      if (mode === "link" && auth.currentUser) {
+        confirmation = await linkWithPhoneNumber(auth.currentUser, e164Phone, verifier);
       } else {
-        setErrorMessage(data.error || "Sign-in failed. Please verify your credentials.");
+        await applyAuthPersistence(rememberMe);
+        confirmation = await signInWithPhoneNumber(auth, e164Phone, verifier);
       }
-    } catch {
-      setErrorMessage("Could not connect to the server. Please try again.");
+
+      confirmationRef.current = confirmation;
+      setOtpMode(mode);
+      setActivePhoneE164(e164Phone);
+      setOtp("");
+      setCooldown(OTP_COOLDOWN_SECONDS);
+      setStep("verify-otp");
+      setSuccess(`OTP sent to ${maskPhoneNumber(e164Phone)}. Enter the 6-digit code below.`);
+      return true;
+    } catch (err: any) {
+      try {
+        recaptchaRef.current?.clear();
+      } catch {}
+      recaptchaRef.current = null;
+      setError(getFirebaseErrorMessage(err));
+      return false;
+    }
+  };
+
+  // --- Option A: Google Sign-In / Sign-Up ---
+  const handleGoogleAuth = async () => {
+    if (!auth) {
+      setError("Firebase Authentication is not configured yet.");
+      return;
+    }
+    resetMessages();
+    setLoading(true);
+    try {
+      await applyAuthPersistence(rememberMe);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user.displayName && !name) {
+        setName(cred.user.displayName);
+        pendingSignupNameRef.current = cred.user.displayName;
+      }
+      if (cred.user.email && !email) {
+        setEmail(cred.user.email);
+      }
+      await finishWithBackendSync({ name: cred.user.displayName || undefined });
+    } catch (err: any) {
+      setError(getFirebaseErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
-  const toggleTab = (tab: "login" | "register" | "recover") => {
-    setActiveTab(tab);
-    setErrorMessage("");
-    setRecoverySuccess("");
-    setEmail("");
-    setPassword("");
-    setAdminKey("");
-    setSecurityAnswer("");
-    setNewPassword("");
-    setRecoveryStep(1);
+  // --- Option B: Email Sign-Up (immediately sends Firebase SMS OTP to link mobile) ---
+  const handleEmailSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (!auth) {
+      setError("Firebase Authentication is not configured yet.");
+      return;
+    }
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const normalizedPhone = getNormalizedPhone();
+
+    if (!cleanName) return setError("Please enter your full name.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))
+      return setError("Please enter a valid email address.");
+    if (!normalizedPhone) return setError("Please enter a valid mobile number.");
+    if (password.length < 6) return setError("Password must be at least 6 characters.");
+
+    setLoading(true);
+    try {
+      await applyAuthPersistence(rememberMe);
+      pendingSignupNameRef.current = cleanName;
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+      await sendPhoneOtp("link", normalizedPhone);
+    } catch (err: any) {
+      setError(getFirebaseErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const inputClass =
-    "w-full rounded-lg border border-line bg-canvas py-2.5 pl-9 pr-3 text-sm text-ink placeholder:text-muted/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15 disabled:opacity-60";
+  // --- Email Login ---
+  const handleEmailLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (!auth) {
+      setError("Firebase Authentication is not configured yet.");
+      return;
+    }
+    if (!email.trim() || !password) {
+      return setError("Please enter your email and password.");
+    }
+
+    setLoading(true);
+    try {
+      await applyAuthPersistence(rememberMe);
+      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      await finishWithBackendSync();
+    } catch (err: any) {
+      setError(getFirebaseErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Mobile OTP Login Start ---
+  const handlePhoneLoginStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const normalizedPhone = getNormalizedPhone();
+    if (!normalizedPhone) {
+      return setError("Please enter a valid mobile number.");
+    }
+    setLoading(true);
+    try {
+      await sendPhoneOtp("signin", normalizedPhone);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Link Phone Step (after Google / Email login without verified phone) ---
+  const handleLinkPhoneSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const normalizedPhone = getNormalizedPhone();
+    if (!normalizedPhone) {
+      return setError("Please enter a valid mobile number.");
+    }
+    setLoading(true);
+    try {
+      await sendPhoneOtp(auth?.currentUser ? "link" : "signin", normalizedPhone);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Confirm 6-Digit SMS OTP ---
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const cleanOtp = otp.replace(/\D/g, "");
+    if (cleanOtp.length !== 6) {
+      return setError("Please enter the 6-digit OTP code.");
+    }
+    if (!confirmationRef.current) {
+      return setError("OTP session expired. Please request a new code.");
+    }
+
+    setLoading(true);
+    try {
+      await confirmationRef.current.confirm(cleanOtp);
+      confirmationRef.current = null;
+      await finishWithBackendSync({
+        name: pendingSignupNameRef.current || name.trim() || undefined,
+      });
+    } catch (err: any) {
+      setError(getFirebaseErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Resend OTP ---
+  const handleResendOtp = async () => {
+    if (cooldown > 0 || !activePhoneE164) return;
+    resetMessages();
+    setLoading(true);
+    try {
+      await sendPhoneOtp(otpMode, activePhoneE164);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Complete Phone-First New Account ---
+  const handleCompleteProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return setError("Please provide a valid full name and email address.");
+    }
+
+    setLoading(true);
+    try {
+      const token = await getFirebaseIdToken(true);
+      if (!token) {
+        setError("Session expired. Please verify your mobile number again.");
+        setStep("main");
+        return;
+      }
+      const res = await fetch("/api/auth/complete-phone-signup", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ name: cleanName, email: cleanEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (data.code === "LEGACY_ACCOUNT_EXISTS") {
+          setStep("legacy-migrate");
+        }
+        setError(data.error || "Failed to finish account setup.");
+        return;
+      }
+      if (data.user) {
+        await finishWithBackendSync();
+      }
+    } catch (err: any) {
+      setError(err?.message || "Network error completing setup.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Legacy Account Upgrade (password proof + Firebase verified phone) ---
+  const handleLegacyMigrate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+
+    if (!auth?.currentUser?.phoneNumber) {
+      setError("Please verify your mobile number via SMS OTP first.");
+      setStep("link-phone");
+      return;
+    }
+    if (!email.trim() || !legacyPassword) {
+      return setError("Please enter your existing account email and password.");
+    }
+
+    setLoading(true);
+    try {
+      const token = await getFirebaseIdToken(true);
+      const res = await fetch("/api/auth/legacy/migrate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password: legacyPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Could not verify legacy account.");
+        return;
+      }
+      if (data.user) {
+        setSuccess(data.message || "Account upgraded! Your orders and rewards are preserved.");
+        onLoginSuccess(data.user, token || "");
+      }
+    } catch (err: any) {
+      setError(err?.message || "Migration request failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- Forgot Password (Firebase Password Reset Email) ---
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (!auth) {
+      setError("Firebase Authentication is not configured yet.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return setError("Please enter a valid email address.");
+    }
+
+    setLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+      setSuccess(
+        "Password reset link sent! Check your email inbox (and spam folder) to choose a new password."
+      );
+    } catch (err: any) {
+      setError(getFirebaseErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSwitchAccount = async () => {
+    resetMessages();
+    confirmationRef.current = null;
+    await signOutFirebase().catch(() => {});
+    setOtp("");
+    setPassword("");
+    setStep("main");
+  };
 
   return (
-    <div className="mx-auto my-10 max-w-md px-4 sm:my-14">
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
-        {/* Header */}
-        <div className="space-y-3 border-b border-line bg-canvas px-6 py-7 text-center">
-          <div className="flex justify-center">
-            <JanuzenLogo size={48} />
+    <div className="min-h-[78vh] flex items-center justify-center px-4 py-10 sm:py-14 bg-canvas transition-colors">
+      {/* Invisible reCAPTCHA mount point required by Firebase Phone Auth */}
+      <div id={RECAPTCHA_CONTAINER_ID} />
+
+      <div className="w-full max-w-[440px] bg-surface rounded-2xl border border-line shadow-[var(--shadow-card)] p-6 sm:p-8">
+        {/* Brand Header */}
+        <div className="flex flex-col items-center text-center mb-6">
+          <div className="mb-3.5 h-12 w-12 rounded-xl bg-white border border-slate-200/90 dark:border-slate-700/70 p-1.5 flex items-center justify-center shadow-xs">
+            <JanuzenLogo size={36} className="rounded-md" />
           </div>
-          <div>
-            <h1 className="font-display text-xl font-bold tracking-tight text-ink">
-              {activeTab === "login"
-                ? "Welcome Back"
-                : activeTab === "register"
-                  ? "Create Your Account"
-                  : "Reset Password"}
-            </h1>
-            <p className="mt-1 text-xs text-muted">
-              Januzen Enterprises LLP · JA Stationery &amp; Levra Essentials
-            </p>
-          </div>
+          <p className="text-xs font-semibold tracking-wide text-muted mb-1">
+            Januzen Enterprises LLP
+          </p>
+          <h1 className="font-display text-2xl font-bold text-ink tracking-tight text-balance">
+            {step === "verify-otp"
+              ? "Verify mobile number"
+              : step === "link-phone"
+              ? "Link your mobile number"
+              : step === "complete-profile"
+              ? "Finish account setup"
+              : step === "forgot-password"
+              ? "Reset your password"
+              : step === "legacy-migrate"
+              ? "Upgrade existing account"
+              : tab === "signup"
+              ? "Create your account"
+              : "Welcome back"}
+          </h1>
+          <p className="text-sm text-muted mt-1.5 max-w-[34ch] leading-relaxed">
+            {step === "verify-otp"
+              ? "Enter the 6-digit SMS code to verify your account."
+              : step === "link-phone"
+              ? "Link one verified mobile number to protect your orders and rewards."
+              : step === "complete-profile"
+              ? "Add your name and email for invoices and delivery updates."
+              : step === "forgot-password"
+              ? "We'll email you a secure link to choose a new password."
+              : step === "legacy-migrate"
+              ? "Confirm your previous password to keep all orders and rewards."
+              : tab === "signup"
+              ? "Sign up quickly with Google or email and mobile OTP."
+              : "Sign in to manage orders, addresses, and rewards."}
+          </p>
         </div>
 
-        {/* Mode Tabs */}
-        {activeTab !== "recover" && (
-          <div className="grid grid-cols-2 border-b border-line">
-            <button
-              type="button"
-              onClick={() => toggleTab("login")}
-              className={`cursor-pointer border-b-2 py-3 text-xs font-semibold transition-colors ${
-                activeTab === "login"
-                  ? "border-primary bg-surface text-primary"
-                  : "border-transparent bg-canvas text-muted hover:text-ink"
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleTab("register")}
-              className={`cursor-pointer border-b-2 py-3 text-xs font-semibold transition-colors ${
-                activeTab === "register"
-                  ? "border-primary bg-surface text-primary"
-                  : "border-transparent bg-canvas text-muted hover:text-ink"
-              }`}
-            >
-              Create Account
-            </button>
+        {/* Unconfigured Notice */}
+        {!isFirebaseClientConfigured && (
+          <div className="mb-5 p-3 rounded-xl bg-accent-soft border border-accent/35 text-ink text-xs flex items-start gap-2.5 leading-relaxed">
+            <AlertCircle className="w-4 h-4 text-accent-hover shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Firebase setup required</p>
+              <p className="mt-0.5 text-muted">
+                Add your <code>VITE_FIREBASE_*</code> keys to enable Google, email, and SMS OTP sign-in.
+              </p>
+            </div>
           </div>
         )}
 
-        <div className="space-y-5 p-6">
-          {recoverySuccess && (
-            <div className="rounded-xl border border-success/25 bg-success-soft p-3.5 text-xs font-medium text-success">
-              {recoverySuccess}
-            </div>
-          )}
+        {/* Alerts */}
+        {error && (
+          <div className="mb-4 p-3 rounded-xl bg-sale-soft border border-sale/25 text-sale text-xs sm:text-sm flex items-start gap-2 leading-relaxed">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+        {success && (
+          <div className="mb-4 p-3 rounded-xl bg-success-soft border border-success/25 text-success text-xs sm:text-sm flex items-start gap-2 leading-relaxed">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{success}</span>
+          </div>
+        )}
 
-          {errorMessage && (
-            <div className="rounded-xl border border-sale/30 bg-sale-soft p-3.5 text-xs font-medium text-sale">
-              {errorMessage}
-            </div>
-          )}
-
-          {activeTab === "register" && (
-            <div className="flex items-center justify-between rounded-xl border border-line bg-canvas px-3.5 py-2.5">
-              <span className="text-xs text-muted">Register as Administrator?</span>
+        {/* ================= MAIN TAB VIEW ================= */}
+        {step === "main" && (
+          <>
+            {/* Sign In / Sign Up Switch */}
+            <div className="grid grid-cols-2 gap-1 bg-surface-muted p-1 rounded-xl mb-5">
               <button
                 type="button"
                 onClick={() => {
-                  setIsAdminMode(!isAdminMode);
-                  setAdminKey("");
+                  resetMessages();
+                  setTab("login");
                 }}
-                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                  isAdminMode
-                    ? "border-accent bg-accent text-white"
-                    : "border-line bg-surface text-muted hover:text-ink"
+                className={`py-2 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                  tab === "login"
+                    ? "bg-surface text-ink shadow-xs"
+                    : "text-muted hover:text-ink"
                 }`}
               >
-                {isAdminMode ? "Admin Active" : "Customer"}
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetMessages();
+                  setTab("signup");
+                }}
+                className={`py-2 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                  tab === "signup"
+                    ? "bg-surface text-ink shadow-xs"
+                    : "text-muted hover:text-ink"
+                }`}
+              >
+                Sign Up
               </button>
             </div>
-          )}
 
-          {activeTab === "recover" ? (
-            <form onSubmit={handleAuthSubmit} className="space-y-4">
-              <div className="rounded-xl border border-accent/25 bg-accent-soft p-3.5 text-xs leading-relaxed text-ink">
-                Enter your registered email address and answer your security question to set a new
-                password.
-              </div>
+            {/* Option A: Google Sign-In / Sign-Up */}
+            <button
+              type="button"
+              disabled={loading || !isFirebaseClientConfigured}
+              onClick={handleGoogleAuth}
+              className="w-full py-2.5 px-4 rounded-xl border border-line bg-surface hover:bg-surface-muted text-ink font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.44a5.51 5.51 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.82z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.12A12 12 0 0 0 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.25 14.27A7.2 7.2 0 0 1 4.87 12c0-.79.14-1.56.38-2.27V6.61H1.25A12 12 0 0 0 0 12c0 1.94.46 3.77 1.25 5.39l4-3.12z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.61l4 3.12C6.2 6.88 8.86 4.76 12 4.76z"
+                />
+              </svg>
+              <span>{tab === "signup" ? "Continue with Google" : "Sign in with Google"}</span>
+            </button>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-ink">Email Address</label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                  <input
-                    type="email"
-                    required
-                    disabled={recoveryStep === 2}
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
+            <div className="my-5 flex items-center gap-3 text-xs text-muted">
+              <div className="h-px flex-1 bg-line" />
+              <span>or</span>
+              <div className="h-px flex-1 bg-line" />
+            </div>
 
-              {recoveryStep === 2 && (
-                <>
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">
-                      Security Question
-                    </label>
-                    <div className="rounded-lg border border-line bg-canvas p-3 text-xs font-medium text-ink">
-                      {retrievedQuestion}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">Your Answer</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Enter your answer"
-                      value={securityAnswer}
-                      onChange={(e) => setSecurityAnswer(e.target.value)}
-                      className="w-full rounded-lg border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">New Password</label>
-                    <div className="relative">
-                      <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                      <input
-                        type="password"
-                        required
-                        placeholder="At least 6 characters"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full cursor-pointer rounded-lg bg-primary py-3 text-sm font-semibold text-primary-fg transition-colors hover:bg-primary-hover disabled:opacity-60"
-              >
-                {loading
-                  ? "Checking..."
-                  : recoveryStep === 1
-                    ? "Continue"
-                    : "Update Password"}
-              </button>
-
-              <div className="flex items-center justify-between border-t border-line pt-3 text-xs">
-                <button
-                  type="button"
-                  onClick={() => toggleTab("login")}
-                  className="cursor-pointer font-medium text-muted hover:text-primary"
-                >
-                  Back to Sign In
-                </button>
-                {recoveryStep === 2 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryStep(1);
-                      setSecurityAnswer("");
-                      setNewPassword("");
-                    }}
-                    className="cursor-pointer font-medium text-primary hover:underline"
-                  >
-                    Use different email
-                  </button>
-                )}
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleAuthSubmit} className="space-y-4">
-              {activeTab === "register" && (
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-ink">Full Name</label>
+            {/* SIGN UP FORM (Option B: Email + Phone OTP) */}
+            {tab === "signup" ? (
+              <form onSubmit={handleEmailSignup} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1.5">
+                    Full Name
+                  </label>
                   <div className="relative">
-                    <UserIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                    <UserIcon className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       required
-                      placeholder="Your full name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className={inputClass}
+                      placeholder="Enter your full name"
+                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
                     />
                   </div>
                 </div>
-              )}
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-ink">Email Address</label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                  <input
-                    type="email"
-                    required
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className={inputClass}
-                  />
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1.5">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-ink">Password</label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                  <input
-                    type="password"
-                    required
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-
-              {activeTab === "register" && (
-                <>
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">Phone Number</label>
-                    <div className="relative">
-                      <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1.5">
+                    Mobile Number
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      aria-label="Country code"
+                      className="w-16 px-2 py-2.5 rounded-xl border border-line bg-surface-muted text-sm font-semibold text-ink text-center focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                    />
+                    <div className="relative flex-1">
+                      <Phone className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="tel"
-                        placeholder="+91 96665 88553"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">
-                      Default Delivery Address
-                    </label>
-                    <div className="relative">
-                      <Book className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                      <input
-                        type="text"
-                        placeholder="Street, area, landmark"
-                        value={address}
-                        onChange={(e) => setAddress(e.target.value)}
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">
-                      Security Question (for password recovery)
-                    </label>
-                    <select
-                      value={securityQuestion}
-                      onChange={(e) => setSecurityQuestion(e.target.value)}
-                      className="w-full cursor-pointer rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
-                    >
-                      {SECURITY_QUESTIONS.map((q, i) => (
-                        <option key={i} value={q}>
-                          {q}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-ink">Security Answer</label>
-                    <div className="relative">
-                      <HelpCircle className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                      <input
-                        type="text"
                         required
-                        placeholder="Answer for recovery"
-                        value={securityAnswer}
-                        onChange={(e) => setSecurityAnswer(e.target.value)}
-                        className={inputClass}
+                        value={phoneInput}
+                        onChange={(e) => setPhoneInput(e.target.value)}
+                        placeholder="9876543210"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors tabular-nums"
                       />
                     </div>
                   </div>
+                </div>
 
-                  {isAdminMode && (
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-accent">
-                        Admin Verification Key
-                      </label>
-                      <div className="relative">
-                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-accent" />
-                        <input
-                          type="password"
-                          required
-                          placeholder="Enter admin key"
-                          value={adminKey}
-                          onChange={(e) => setAdminKey(e.target.value)}
-                          className="w-full rounded-lg border border-accent/40 bg-accent-soft py-2.5 pl-9 pr-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
-                        />
-                      </div>
-                      <p className="text-[11px] text-muted">
-                        Required to register an administrator account.
-                      </p>
-                    </div>
-                  )}
-                </>
-              )}
+                <div>
+                  <label className="block text-xs font-semibold text-ink mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink cursor-pointer"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted select-none">
+                <label className="flex items-center gap-2 text-xs text-muted cursor-pointer pt-0.5 select-none">
                   <input
                     type="checkbox"
                     checked={rememberMe}
                     onChange={(e) => setRememberMe(e.target.checked)}
-                    className="h-4 w-4 cursor-pointer rounded border-line accent-primary"
+                    className="rounded border-line text-primary focus:ring-primary/30"
                   />
-                  Keep me signed in
+                  Keep me signed in on this device
                 </label>
-              </div>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full cursor-pointer rounded-lg bg-primary py-3 text-sm font-semibold text-primary-fg transition-colors hover:bg-primary-hover disabled:opacity-60"
-              >
-                {loading
-                  ? "Verifying..."
-                  : activeTab === "login"
-                    ? "Sign In"
-                    : "Create Account"}
-              </button>
-
-              {activeTab === "login" && (
-                <div className="pt-1 text-center">
+                <button
+                  type="submit"
+                  disabled={loading || !isFirebaseClientConfigured}
+                  className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed mt-1"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                  Continue & Verify OTP
+                </button>
+              </form>
+            ) : (
+              /* LOGIN VIEW (Mobile OTP or Email/Password) */
+              <>
+                <div className="grid grid-cols-2 gap-2 mb-4">
                   <button
                     type="button"
-                    onClick={() => toggleTab("recover")}
-                    className="cursor-pointer text-xs font-semibold text-primary hover:underline"
+                    onClick={() => {
+                      resetMessages();
+                      setLoginMethod("otp");
+                    }}
+                    className={`py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      loginMethod === "otp"
+                        ? "border-primary bg-primary-soft text-primary"
+                        : "border-line bg-surface text-muted hover:text-ink"
+                    }`}
                   >
-                    Forgot password?
+                    Mobile OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetMessages();
+                      setLoginMethod("email");
+                    }}
+                    className={`py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      loginMethod === "email"
+                        ? "border-primary bg-primary-soft text-primary"
+                        : "border-line bg-surface text-muted hover:text-ink"
+                    }`}
+                  >
+                    Email & Password
                   </button>
                 </div>
-              )}
-            </form>
-          )}
+
+                {loginMethod === "otp" ? (
+                  <form onSubmit={handlePhoneLoginStart} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-ink mb-1.5">
+                        Mobile Number
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={countryCode}
+                          onChange={(e) => setCountryCode(e.target.value)}
+                          aria-label="Country code"
+                          className="w-16 px-2 py-2.5 rounded-xl border border-line bg-surface-muted text-sm font-semibold text-ink text-center focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                        />
+                        <div className="relative flex-1">
+                          <Phone className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="tel"
+                            required
+                            value={phoneInput}
+                            onChange={(e) => setPhoneInput(e.target.value)}
+                            placeholder="9876543210"
+                            className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs text-muted cursor-pointer pt-0.5 select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="rounded border-line text-primary focus:ring-primary/30"
+                      />
+                      Keep me signed in on this device
+                    </label>
+
+                    <button
+                      type="submit"
+                      disabled={loading || !isFirebaseClientConfigured}
+                      className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed mt-1"
+                    >
+                      {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
+                      Send OTP
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleEmailLogin} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-ink mb-1.5">
+                        Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="you@example.com"
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-semibold text-ink">
+                          Password
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetMessages();
+                            setStep("forgot-password");
+                          }}
+                          className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink cursor-pointer"
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs text-muted cursor-pointer pt-0.5 select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="rounded border-line text-primary focus:ring-primary/30"
+                      />
+                      Keep me signed in on this device
+                    </label>
+
+                    <button
+                      type="submit"
+                      disabled={loading || !isFirebaseClientConfigured}
+                      className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed mt-1"
+                    >
+                      {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                      Sign In
+                    </button>
+                  </form>
+                )}
+
+                <p className="text-center text-xs text-muted mt-5">
+                  Have an older account?{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetMessages();
+                      setStep("legacy-migrate");
+                    }}
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    Upgrade with mobile OTP
+                  </button>
+                </p>
+              </>
+            )}
+          </>
+        )}
+
+        {/* ================= LINK PHONE STEP ================= */}
+        {step === "link-phone" && (
+          <form onSubmit={handleLinkPhoneSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Mobile Number
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  className="w-16 px-2 py-2.5 rounded-xl border border-line bg-surface-muted text-sm font-semibold text-ink text-center focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                />
+                <div className="relative flex-1">
+                  <Phone className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="tel"
+                    required
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder="9876543210"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !isFirebaseClientConfigured}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+              Send Verification OTP
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSwitchAccount}
+              className="w-full py-2 text-xs font-semibold text-muted hover:text-ink cursor-pointer"
+            >
+              Use a different account
+            </button>
+          </form>
+        )}
+
+        {/* ================= VERIFY OTP STEP ================= */}
+        {step === "verify-otp" && (
+          <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <div className="text-center text-xs text-muted">
+              Code sent to <strong className="text-ink tabular-nums">{maskPhoneNumber(activePhoneE164)}</strong>
+            </div>
+
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              required
+              autoFocus
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="000000"
+              className="w-full py-3.5 text-center font-mono text-2xl font-bold tracking-[0.42em] rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-ink focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none tabular-nums transition-colors"
+            />
+
+            <button
+              type="submit"
+              disabled={loading || otp.length !== 6}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              Verify & Continue
+            </button>
+
+            <div className="flex items-center justify-between text-xs pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  resetMessages();
+                  setStep(otpMode === "link" ? "link-phone" : "main");
+                }}
+                className="inline-flex items-center gap-1 text-muted hover:text-ink font-medium cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Change number
+              </button>
+
+              <button
+                type="button"
+                disabled={cooldown > 0 || loading}
+                onClick={handleResendOtp}
+                className="font-semibold text-primary hover:underline disabled:text-muted disabled:no-underline cursor-pointer disabled:cursor-not-allowed tabular-nums"
+              >
+                {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend OTP"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* ================= COMPLETE PHONE-FIRST PROFILE ================= */}
+        {step === "complete-profile" && (
+          <form onSubmit={handleCompleteProfile} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Full Name
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your full name"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Email Address
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Create Account
+            </button>
+          </form>
+        )}
+
+        {/* ================= LEGACY ACCOUNT UPGRADE ================= */}
+        {step === "legacy-migrate" && (
+          <form onSubmit={handleLegacyMigrate} className="space-y-3.5">
+            {!auth?.currentUser?.phoneNumber && (
+              <div className="p-3.5 rounded-xl bg-surface-muted border border-line text-xs text-muted leading-relaxed">
+                <p className="font-semibold text-ink mb-1">
+                  Step 1: Verify your mobile number
+                </p>
+                <p>Verify your mobile with SMS OTP first, then return here to enter your old password.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetMessages();
+                    setStep("link-phone");
+                  }}
+                  className="mt-2 font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Verify mobile number now
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Existing Account Email
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Previous Account Password
+              </label>
+              <input
+                type="password"
+                required
+                value={legacyPassword}
+                onChange={(e) => setLegacyPassword(e.target.value)}
+                placeholder="Enter your existing password"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !auth?.currentUser?.phoneNumber}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+              Verify & Link My Account
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                resetMessages();
+                setStep("main");
+              }}
+              className="w-full py-2 text-xs font-semibold text-muted hover:text-ink inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {/* ================= FORGOT PASSWORD ================= */}
+        {step === "forgot-password" && (
+          <form onSubmit={handleForgotPassword} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">
+                Registered Email Address
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink placeholder:text-muted/70 focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !isFirebaseClientConfigured}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Send Password Reset Email
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                resetMessages();
+                setStep("main");
+              }}
+              className="w-full py-2 text-xs font-semibold text-muted hover:text-ink inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {/* Footer note */}
+        <div className="mt-6 pt-4 border-t border-line flex items-center justify-center gap-1.5 text-xs text-muted">
+          <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" />
+          <span>Protected by Firebase Authentication</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onNavigate("privacy")}
+            className="underline hover:text-ink cursor-pointer"
+          >
+            Privacy
+          </button>
         </div>
       </div>
     </div>

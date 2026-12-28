@@ -415,5 +415,7 @@
   ],
   "advertisements": [],
   "paymentRecords": [],
-  "marqueeSpeed": 30
+  "marqueeSpeed": 30,
+  "offerRedemptions": [],
+  "adminInvitations": []
 }

@@ -1,30 +1,12 @@
 import { Router, Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
 import { NotificationController } from "../controllers/notificationController";
 
-const JWT_SECRET = process.env.JWT_SECRET || "JANUZEN_JWT_SECRET_KEY";
-
-// Admin authentication middleware for protected notification routes
-export const authenticateAdminRoute = (req: Request, res: Response, next: NextFunction): void => {
-  const authHeader = req.headers["authorization"];
-  const token = authHeader && authHeader.split(" ")[1];
-
-  if (!token) {
-    res.status(401).json({ error: "Access token required for administrative notification actions" });
-    return;
-  }
-
-  try {
-    const decoded: any = jwt.verify(token, JWT_SECRET);
-    if (decoded && decoded.role === "admin") {
-      (req as any).user = decoded;
-      next();
-    } else {
-      res.status(403).json({ error: "Administrative privilege required to dispatch push broadcasts" });
-    }
-  } catch (err) {
-    res.status(403).json({ error: "Invalid or expired authorization token" });
-  }
+// Fail-closed guard when a caller does not inject Firebase authenticateAdmin middleware.
+export const authenticateAdminRoute = (_req: Request, res: Response, _next: NextFunction): void => {
+  res.status(503).json({
+    error: "Firebase admin authorization middleware is not attached to this route.",
+    code: "ADMIN_AUTH_MISCONFIGURED"
+  });
 };
 
 export const createNotificationRoutes = (customAdminAuth?: (req: Request, res: Response, next: NextFunction) => void): Router => {

@@ -6,19 +6,25 @@ import {
   Settings, Users, ShoppingBag, MessageSquare, PlusCircle, Search, Edit2, RotateCcw,
   Mail, Phone, MapPin, X, Loader2, Upload, FileSpreadsheet
 } from "lucide-react";
-import { Product, Order, Message, User, SeasonalBadgeType, SeasonalConfig, SantaOffer, RewardsConfig, RewardCalculationBasis, RewardRateType, ProductRewardSettings } from "../types";
+import { Product, Order, Message, User, SeasonalBadgeType, SeasonalConfig, SantaOffer, RewardsConfig, RewardCalculationBasis, RewardRateType, ProductRewardSettings, isAdminRole } from "../types";
 import { DEFAULT_SEASONAL_CONFIG, DEFAULT_SANTA_OFFERS, SEASONAL_BADGE_OPTIONS, sanitizeSeasonalConfig } from "../config/seasonal";
 import { DEFAULT_REWARDS_CONFIG, BASIS_LABELS, RULE_SOURCE_LABELS, calculateOrderRewards, sanitizeProductRewardSettings, sanitizeRewardsConfig } from "../utils/rewards";
 import PushAdvertisementsPanel from "./PushAdvertisementsPanel";
 import DeliveryTeamPanel from "./DeliveryTeamPanel";
 import AdminRewardsPanel from "./admin/AdminRewardsPanel";
+import AdminAccessPanel from "./admin/AdminAccessPanel";
 import { BulkProductImportModal } from "./BulkProductImportModal";
 import { cachedFetchJson, invalidateApiCache, isRateLimited, markRateLimited } from "../lib/apiCache";
+import { getFirebaseIdToken } from "../lib/firebase";
+import { useAuth } from "../contexts/AuthContext";
 
 export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page: string, params?: any) => void }) {
+  const { user: authUser, isSuperadmin } = useAuth();
   const [activeTab, setActiveTab] = React.useState<"stats" | "products" | "orders" | "messages" | "users" | "coupons" | "marquee" | "storage" | "settings" | "rewards" | "offline-bill" | "advertisement" | "delivery-team">("stats");
   const [rewardsConfig, setRewardsConfig] = React.useState<RewardsConfig>(DEFAULT_REWARDS_CONFIG);
   const [token, setToken] = React.useState<string | null>(null);
+  const [authStatus, setAuthStatus] = React.useState<"checking" | "unauthenticated" | "forbidden" | "authorized">("checking");
+  const [authErrorMsg, setAuthErrorMsg] = React.useState("");
 
   // Offline Bill States
   const [offlineCustName, setOfflineCustName] = React.useState("");
@@ -624,29 +630,100 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
   }, []);
 
   React.useEffect(() => {
-    const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-    setToken(savedToken);
-    if (savedToken) {
-      fetchAllData(savedToken, false);
-      // Gentle auto-refresh every 2 minutes only when tab is visible, not rate-limited, and no unsaved drafts exist
-      const interval = setInterval(() => {
-        if (typeof document !== "undefined" && document.hidden) return;
-        if (isRateLimited()) return;
-        if (draftChangesRef.current.length > 0) {
-          return; // pause background auto-refresh to prevent overwriting local drafts
+    let active = true;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    async function verifyAndLoad() {
+      const savedToken = await getFirebaseIdToken();
+      if (!active) return;
+      if (!savedToken) {
+        setToken(null);
+        setAuthStatus("unauthenticated");
+        return;
+      }
+
+      try {
+        const verifyRes = await fetch("/api/admin/auth/verify", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${savedToken}` }
+        });
+        const verifyData = await verifyRes.json().catch(() => ({}));
+        if (!active) return;
+
+        if (!verifyRes.ok) {
+          setToken(null);
+          setAuthErrorMsg(verifyData.error || "Administrator privilege is required to access this portal.");
+          setAuthStatus(verifyRes.status === 401 ? "unauthenticated" : "forbidden");
+          return;
         }
-        fetchAllData(savedToken, true);
-      }, 120_000);
-      return () => clearInterval(interval);
+
+        setToken(savedToken);
+        setAuthStatus("authorized");
+        fetchAllData(savedToken, false);
+
+        // Gentle auto-refresh every 2 minutes only when tab is visible, not rate-limited, and no unsaved drafts exist
+        interval = setInterval(async () => {
+          if (typeof document !== "undefined" && document.hidden) return;
+          if (isRateLimited()) return;
+          if (draftChangesRef.current.length > 0) {
+            return; // pause background auto-refresh to prevent overwriting local drafts
+          }
+          const freshToken = await getFirebaseIdToken();
+          if (freshToken && active) {
+            setToken(freshToken);
+            fetchAllData(freshToken, true);
+          }
+        }, 120_000);
+      } catch {
+        if (!active) return;
+        setAuthStatus("forbidden");
+        setAuthErrorMsg("Could not verify administrator privileges with the server.");
+      }
     }
+
+    verifyAndLoad();
+
+    return () => {
+      active = false;
+      if (interval) clearInterval(interval);
+    };
   }, [fetchAllData]);
 
-  if (!token) {
+  if (authStatus === "checking") {
     return (
-      <div className="max-w-md mx-auto my-16 bg-white border border-gray-150 p-8 rounded-xl text-center space-y-4">
-        <AlertCircle className="h-10 w-10 text-red-500 mx-auto" />
-        <h3 className="font-serif text-lg font-bold">Unauthenticated Access block</h3>
-        <p className="text-xs text-gray-500">Only authorized administrative staff can access stats dashboards.</p>
+      <div className="max-w-md mx-auto my-20 text-center space-y-3">
+        <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto" />
+        <p className="text-sm text-muted">Verifying administrator credentials...</p>
+      </div>
+    );
+  }
+
+  if (authStatus !== "authorized" || !token) {
+    return (
+      <div className="max-w-md mx-auto my-16 bg-surface border border-line p-8 rounded-2xl text-center space-y-4 shadow-xs">
+        <AlertCircle className="h-10 w-10 text-sale mx-auto" />
+        <h3 className="font-display text-lg font-bold text-ink">
+          {authStatus === "forbidden" ? "Access Denied (HTTP 403)" : "Administrator Sign In Required"}
+        </h3>
+        <p className="text-sm text-muted leading-relaxed">
+          {authErrorMsg || "Only active, phone-verified administrators can access this dashboard."}
+        </p>
+        <div className="flex flex-col sm:flex-row gap-2 justify-center pt-2">
+          <button
+            type="button"
+            onClick={() => onNavigate?.("admin-login")}
+            className="px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-primary-fg text-xs font-semibold cursor-pointer"
+          >
+            Go to Admin Login
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate?.("home")}
+            className="px-4 py-2 rounded-lg border border-line text-ink hover:bg-surface-muted text-xs font-semibold cursor-pointer"
+          >
+            Return to Store
+          </button>
+        </div>
       </div>
     );
   }
@@ -1646,11 +1723,15 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                       </div>
                       <div className="flex items-center gap-3 shrink-0 ml-4">
                         <span className={`text-[9px] uppercase font-mono font-bold px-2 py-0.5 rounded-md ${
-                          u.role === "admin" ? "bg-amber-500 text-white border border-amber-600" : "bg-slate-100 text-slate-800"
+                          u.role === "superadmin"
+                            ? "bg-primary text-primary-fg border border-primary"
+                            : u.role === "admin"
+                            ? "bg-amber-500 text-white border border-amber-600"
+                            : "bg-slate-100 text-slate-800"
                         }`}>
                           {u.role || "customer"}
                         </span>
-                        {u.role !== "admin" && (
+                        {!isAdminRole(u.role) && (
                           <button
                             onClick={() => handleDeleteUser(u.id, u.name)}
                             className="p-1 px-2 border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 rounded-lg cursor-pointer transition-colors"
@@ -1664,6 +1745,17 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
                   ))}
                 </div>
               </div>
+
+              {isSuperadmin && (
+                <div className="lg:col-span-3">
+                  <AdminAccessPanel
+                    currentUser={authUser}
+                    onAdminsChanged={() => {
+                      if (token) fetchAllData(token, true);
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 

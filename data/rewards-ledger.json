@@ -1,0 +1,19 @@
+{
+  "transactions": [
+    {
+      "id": "rtx_1798469088467_b0a9f215",
+      "userId": "u_1798469088465_a58305",
+      "userName": "SOP",
+      "userEmail": "sop@januzen.in",
+      "type": "earn",
+      "points": 50,
+      "balanceAfter": 50,
+      "description": "Welcome bonus (50 pts) for verifying your mobile number",
+      "idempotencyKey": "signup_bonus_+919441435410",
+      "createdAt": "2026-12-28T14:44:48.467Z",
+      "metadata": {
+        "pointValueInr": 1
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import {
   safeSessionStorage as sessionStorage,
 } from "../utils/storage";
 import { isRateLimited, markRateLimited } from "../lib/apiCache";
+import { getFirebaseIdToken } from "../lib/firebase";
 import {
   ShoppingBag,
   Clock,
@@ -41,8 +42,7 @@ export default function OrdersHistoryView({ onNavigate }: OrdersHistoryViewProps
       setLoading(true);
       setError("");
     }
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const token = await getFirebaseIdToken();
     if (!token) {
       setError("Please sign in to view your orders.");
       setLoading(false);
@@ -93,8 +93,7 @@ export default function OrdersHistoryView({ onNavigate }: OrdersHistoryViewProps
   const handleCancelOrder = async (orderId: string) => {
     setCancellingId(orderId);
     setActionSuccess(null);
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const token = await getFirebaseIdToken();
     try {
       const res = await fetch(`/api/orders/${orderId}/cancel`, {
         method: "PUT",
@@ -119,9 +118,8 @@ export default function OrdersHistoryView({ onNavigate }: OrdersHistoryViewProps
   const handleDownloadPDF = async (order: Order) => {
     setDownloadingId(order.id);
     try {
-      const token =
-        localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-      const response = await fetch(`/api/orders/${order.id}/invoice/download?token=${token}`, {
+      const token = await getFirebaseIdToken();
+      const response = await fetch(`/api/orders/${order.id}/invoice/download?token=${encodeURIComponent(token || "")}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error("Failed to generate PDF");

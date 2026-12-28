@@ -6,8 +6,6 @@ export const CURRENT_CACHE_NAME = `januzen-cache-${CURRENT_APP_VERSION}`;
 
 // Allowlist of essential storage keys to preserve during version migrations
 export const ESSENTIAL_STORAGE_KEYS = [
-  "januzen_token",
-  "januzen_user",
   "januzen_theme",
   "januzen_cart",
   "januzen_wishlist",
@@ -137,35 +135,10 @@ function cleanupStorage(storage: Storage, storageName: string): void {
 }
 
 /**
- * Validates stored JWT tokens. Preserves valid sessions and only requires re-authentication if expired or malformed.
+ * Removes legacy custom JWT keys from browser storage (Firebase SDK manages its own session persistence).
  */
 function validateAndPreserveSession(): void {
-  try {
-    const token = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-    if (!token) return;
-
-    const parts = token.split(".");
-    if (parts.length !== 3) {
-      clearAuthTokens();
-      return;
-    }
-
-    // Safely decode base64url payload with UTF-8 support
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split("")
-        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-        .join("")
-    );
-    const payload = JSON.parse(jsonPayload);
-
-    if (payload.exp && payload.exp * 1000 <= Date.now()) {
-      clearAuthTokens();
-    }
-  } catch (e) {
-    clearAuthTokens();
-  }
+  clearAuthTokens();
 }
 
 function clearAuthTokens(): void {

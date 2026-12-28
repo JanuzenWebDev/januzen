@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { User, Product, WishlistItem, RewardTransaction } from "../types";
 import { BASIS_LABELS } from "../utils/rewards";
+import { getFirebaseIdToken } from "../lib/firebase";
 
 const AVATAR_PRESETS = [
   { name: "Classic Blue", url: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150" },
@@ -78,15 +79,23 @@ export default function ProfileView({
 
   React.useEffect(() => {
     if (!currentUser || activeTab !== "rewards") return;
-    const token = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-    if (!token) return;
+    let active = true;
     setRewardLoading(true);
-    fetch("/api/rewards/me", { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data) setRewardState(data);
-      })
-      .finally(() => setRewardLoading(false));
+    getFirebaseIdToken().then((token) => {
+      if (!token || !active) {
+        if (active) setRewardLoading(false);
+        return;
+      }
+      fetch("/api/rewards/me", { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (active && data) setRewardState(data);
+        })
+        .finally(() => {
+          if (active) setRewardLoading(false);
+        });
+    });
+    return () => { active = false; };
   }, [currentUser, activeTab]);
 
   const [name, setName] = React.useState("");
@@ -116,8 +125,7 @@ export default function ProfileView({
   }, [currentUser]);
 
   const fetchWishlistData = async () => {
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const token = await getFirebaseIdToken();
     if (!token) return;
     setWishlistLoading(true);
     try {
@@ -205,8 +213,7 @@ export default function ProfileView({
       return;
     }
 
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const token = await getFirebaseIdToken();
     if (!token) {
       setErrorMsg("Session expired. Please sign in again.");
       setLoading(false);
@@ -216,11 +223,9 @@ export default function ProfileView({
     try {
       const payload: Record<string, any> = {
         name,
-        phone,
         address,
         image: avatarUrl,
       };
-      if (password) payload.password = password;
 
       const res = await fetch("/api/auth/profile", {
         method: "PUT",
@@ -235,12 +240,6 @@ export default function ProfileView({
       if (res.ok) {
         setSuccessMsg("Profile updated successfully.");
         onUpdateCurrentUser(data.user);
-        const storedUser = localStorage.getItem("januzen_user");
-        if (storedUser) {
-          localStorage.setItem("januzen_user", JSON.stringify(data.user));
-        } else {
-          sessionStorage.setItem("januzen_user", JSON.stringify(data.user));
-        }
         setPassword("");
         setConfirmPassword("");
       } else {
@@ -258,8 +257,7 @@ export default function ProfileView({
     productId: string,
     productType: "stationery" | "levra"
   ) => {
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const token = await getFirebaseIdToken();
     if (!token) return;
     try {
       const res = await fetch("/api/wishlist/toggle", {
@@ -406,7 +404,11 @@ export default function ProfileView({
                 {name || "Januzen Customer"}
               </h2>
               <p className="mt-0.5 text-xs font-medium text-muted">
-                {currentUser.role === "admin" ? "Administrator" : "Customer Account"}
+                {currentUser.role === "superadmin"
+                  ? "Superadmin"
+                  : currentUser.role === "admin"
+                  ? "Administrator"
+                  : "Customer Account"}
               </p>
             </div>
 

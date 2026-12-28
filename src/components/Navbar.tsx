@@ -18,13 +18,14 @@ import {
   Truck,
   Package,
 } from "lucide-react";
-import { User as UserType, Product } from "../types";
+import { User as UserType, Product, isAdminRole } from "../types";
 import { JanuzenLogo, JaStationeryLogo, LevraLogo } from "./Logos";
 import { subscribeToPush } from "../lib/push";
 import { NotificationDrawer } from "./NotificationDrawer";
 import { useSeasonal } from "../config/seasonal";
 import { animateCartBump, gsap, prefersReducedMotion } from "../lib/animations";
 import { isRateLimited, markRateLimited } from "../lib/apiCache";
+import { getFirebaseIdToken } from "../lib/firebase";
 import { Sparkles } from "lucide-react";
 
 interface NavbarProps {
@@ -218,7 +219,7 @@ export default function Navbar({
     if (!currentUserId || isRateLimited()) return;
     const now = Date.now();
     if (!force && now - lastNotifFetchRef.current < 30_000) return;
-    const jwtToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const jwtToken = await getFirebaseIdToken();
     if (!jwtToken) return;
     lastNotifFetchRef.current = now;
     try {
@@ -242,14 +243,13 @@ export default function Navbar({
     fetchNotifications();
     if (!currentUserId || isRateLimited()) return;
 
-    const jwtToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-    if (!jwtToken) return;
-
     let closed = false;
     let eventSource: EventSource | null = null;
     // Slight delay avoids opening/aborting SSE during StrictMode double-mount
-    const connectTimer = window.setTimeout(() => {
+    const connectTimer = window.setTimeout(async () => {
       if (closed || isRateLimited()) return;
+      const jwtToken = await getFirebaseIdToken();
+      if (!jwtToken || closed || isRateLimited()) return;
       const streamUrl = `/api/updates/stream?token=${encodeURIComponent(jwtToken)}`;
       eventSource = new EventSource(streamUrl);
 
@@ -305,7 +305,7 @@ export default function Navbar({
   const handleMarkAllAsRead = async () => {
     const unread = notifications.filter((n) => !n.isRead);
     if (unread.length === 0) return;
-    const jwtToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const jwtToken = await getFirebaseIdToken();
     if (!jwtToken) return;
     try {
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -324,7 +324,7 @@ export default function Navbar({
   };
 
   const handleMarkAsRead = async (notifId: string) => {
-    const jwtToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const jwtToken = await getFirebaseIdToken();
     if (!jwtToken) return;
     try {
       const res = await fetch(`/api/notifications/${notifId}/read`, {
@@ -690,7 +690,7 @@ export default function Navbar({
                 </button>
               )}
 
-              {currentUser?.role === "admin" && (
+              {isAdminRole(currentUser?.role) && (
                 <>
                   <button
                     type="button"
@@ -883,7 +883,7 @@ export default function Navbar({
                 </div>
               )}
 
-              {currentUser?.role === "admin" && (
+              {isAdminRole(currentUser?.role) && (
                 <div className="grid grid-cols-2 gap-2 border-t border-line pt-3">
                   <button
                     type="button"

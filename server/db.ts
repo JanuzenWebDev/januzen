@@ -2,7 +2,12 @@ import mongoose, { Schema } from "mongoose";
 import fs from "fs";
 import path from "path";
 import bcrypt from "bcryptjs";
-import { User, Product, Order, Message, Coupon, Review, Notification, WishlistItem, Session, CouponUsage, AuditLog, PushSubscription, Advertisement, PaymentRecord } from "../src/types";
+import { User, Product, Order, Message, Coupon, Review, Notification, WishlistItem, Session, CouponUsage, AuditLog, PushSubscription, Advertisement, PaymentRecord, OfferRedemption, AdminInvitation } from "../src/types";
+import { normalizePhoneE164 } from "../src/utils/phone";
+
+export interface AdminInvitationRecord extends AdminInvitation {
+  tokenHash: string;
+}
 
 // Check if MongoDB URI is available
 export const MONGODB_URI = (process.env.MONGODB_URI || "").trim().replace(/^["']|["']$/g, "");
@@ -31,6 +36,8 @@ interface DBStructure {
   pushSubscriptions?: PushSubscription[];
   advertisements?: Advertisement[];
   paymentRecords?: PaymentRecord[];
+  offerRedemptions?: OfferRedemption[];
+  adminInvitations?: AdminInvitationRecord[];
 }
 
 // Default Production Admin Account
@@ -236,6 +243,7 @@ const INITIAL_PRODUCTS: Product[] = [
 // Mongoose Mongodb Schema Rules
 const UserSchema = new Schema({
   id: { type: String, required: true, unique: true },
+  firebaseUid: { type: String, unique: true, sparse: true, index: true },
   name: { type: String, required: true, maxlength: 100 },
   email: {
     type: String,
@@ -249,10 +257,22 @@ const UserSchema = new Schema({
       message: "Invalid email format"
     }
   },
+  emailVerified: { type: Boolean, default: false },
   phone: { type: String, default: "", maxlength: 20 },
-  role: { type: String, enum: ["customer", "admin"], default: "customer" },
+  phoneVerified: { type: Boolean, default: false },
+  role: { type: String, enum: ["customer", "admin", "superadmin"], default: "customer" },
+  accountStatus: {
+    type: String,
+    enum: ["active", "pending_phone_verification", "suspended"],
+    default: "active",
+    index: true
+  },
+  authProviders: { type: [String], default: [] },
+  legacyAccount: { type: Boolean, default: false },
+  signupBonusAwardedAt: { type: String },
+  welcomeOfferRedeemedAt: { type: String },
   address: { type: String, default: "", maxlength: 500 },
-  passwordHash: { type: String, required: true },
+  passwordHash: { type: String, default: "" },
   image: {
     type: String,
     default: "",
@@ -266,6 +286,55 @@ const UserSchema = new Schema({
   },
   securityQuestion: { type: String, default: "", maxlength: 200 },
   securityAnswer: { type: String, default: "", maxlength: 200 },
+  createdAt: { type: String },
+  updatedAt: { type: String }
+});
+
+// Enforce strictly ONE verified account per normalized E.164 phone number,
+// while allowing legacy unverified records with empty/unverified phones during migration.
+UserSchema.index(
+  { phone: 1 },
+  {
+    unique: true,
+    name: "unique_verified_phone_idx",
+    partialFilterExpression: {
+      phoneVerified: true,
+      phone: { $type: "string", $gt: "" }
+    }
+  }
+);
+
+const OfferRedemptionSchema = new Schema({
+  id: { type: String, required: true, unique: true },
+  offerKey: { type: String, required: true, index: true },
+  phoneNormalized: { type: String, required: true, index: true },
+  userId: { type: String, required: true, index: true },
+  orderId: { type: String },
+  createdAt: { type: String, required: true },
+  metadata: { type: Schema.Types.Mixed }
+});
+
+// Guarantee strictly one redemption per offerKey per verified phone number.
+OfferRedemptionSchema.index(
+  { offerKey: 1, phoneNormalized: 1 },
+  { unique: true, name: "unique_offer_per_phone_idx" }
+);
+
+const AdminInvitationSchema = new Schema({
+  id: { type: String, required: true, unique: true },
+  email: { type: String, required: true, lowercase: true, index: true },
+  phone: { type: String, required: true, index: true },
+  role: { type: String, enum: ["admin", "superadmin"], required: true },
+  tokenHash: { type: String, required: true, unique: true, index: true },
+  invitedBy: { type: String, required: true },
+  invitedByEmail: { type: String, default: "" },
+  status: { type: String, enum: ["pending", "accepted", "revoked", "expired"], default: "pending", index: true },
+  expiresAt: { type: String, required: true },
+  createdAt: { type: String, required: true },
+  acceptedAt: { type: String },
+  acceptedByUserId: { type: String },
+  revokedAt: { type: String },
+  revokedBy: { type: String }
 });
 
 const ProductSchema = new Schema({
@@ -465,6 +534,8 @@ export const MongoAuditLog = (mongoose.models.AuditLog || mongoose.model("AuditL
 export const MongoPushSubscription = (mongoose.models.PushSubscription || mongoose.model("PushSubscription", PushSubscriptionSchema)) as any;
 export const MongoAdvertisement = (mongoose.models.Advertisement || mongoose.model("Advertisement", AdvertisementSchema)) as any;
 export const MongoPaymentRecord = (mongoose.models.PaymentRecord || mongoose.model("PaymentRecord", PaymentRecordSchema)) as any;
+export const MongoOfferRedemption = (mongoose.models.OfferRedemption || mongoose.model("OfferRedemption", OfferRedemptionSchema)) as any;
+export const MongoAdminInvitation = (mongoose.models.AdminInvitation || mongoose.model("AdminInvitation", AdminInvitationSchema)) as any;
 
 // Custom validation error shape to match Mongoose ValidationError structure
 export class SchemaValidationError extends Error {
@@ -493,7 +564,7 @@ export function validateModelData(modelName: string, data: any) {
 
     if (data.phone && data.phone.length > 20) errors.phone = "Phone number exceeds 20 characters";
     if (data.address && data.address.length > 500) errors.address = "Address exceeds 500 characters";
-    if (data.role && !["customer", "admin"].includes(data.role)) errors.role = "Role is invalid";
+    if (data.role && !["customer", "admin", "superadmin"].includes(data.role)) errors.role = "Role is invalid";
     
     if (data.image) {
       if (!/^(https?:\/\/|\/)/i.test(data.image) || /base64|data:/i.test(data.image)) {
@@ -609,7 +680,9 @@ export function loadLocalDB(): DBStructure {
         auditLogs: [],
         pushSubscriptions: [],
         advertisements: [],
-        paymentRecords: []
+        paymentRecords: [],
+        offerRedemptions: [],
+        adminInvitations: []
       };
       fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), "utf-8");
       localDBCache = db;
@@ -630,6 +703,8 @@ export function loadLocalDB(): DBStructure {
       if (!parsed.auditLogs) { parsed.auditLogs = []; dirty = true; }
       if (!parsed.advertisements) { parsed.advertisements = []; dirty = true; }
       if (!parsed.paymentRecords) { parsed.paymentRecords = []; dirty = true; }
+      if (!parsed.offerRedemptions) { parsed.offerRedemptions = []; dirty = true; }
+      if (!parsed.adminInvitations) { parsed.adminInvitations = []; dirty = true; }
       if (!parsed.users || parsed.users.length === 0) {
         parsed.users = [INITIAL_ADMIN_USER];
         parsed.passwords = parsed.passwords || {};
@@ -764,8 +839,8 @@ export const dbClient = {
   // Reset / dev seeding
   resetDB: async (): Promise<void> => {
     if (isMongo) {
-      await MongoUser.deleteMany({ role: { $ne: "admin" } });
-      const adminCount = await MongoUser.countDocuments({ role: "admin" });
+      await MongoUser.deleteMany({ role: { $nin: ["admin", "superadmin"] } });
+      const adminCount = await MongoUser.countDocuments({ role: { $in: ["admin", "superadmin"] } });
       if (adminCount === 0) {
         await MongoUser.create([INITIAL_ADMIN_USER]);
       }
@@ -819,6 +894,35 @@ export const dbClient = {
     }
   },
 
+  getUserByFirebaseUid: async (firebaseUid: string): Promise<User | null> => {
+    if (!firebaseUid) return null;
+    if (isMongo) {
+      return MongoUser.findOne({ firebaseUid }).lean() as any;
+    } else {
+      const uArr = loadLocalDB().users;
+      return uArr.find(u => u.firebaseUid === firebaseUid) || null;
+    }
+  },
+
+  getUserByPhone: async (phone: string, verifiedOnly = true): Promise<User | null> => {
+    const normalized = normalizePhoneE164(phone);
+    if (!normalized) return null;
+    if (isMongo) {
+      const query: any = { phone: normalized };
+      if (verifiedOnly) query.phoneVerified = true;
+      return MongoUser.findOne(query).lean() as any;
+    } else {
+      const uArr = loadLocalDB().users;
+      return (
+        uArr.find(u => {
+          const uNorm = normalizePhoneE164(u.phone);
+          if (uNorm !== normalized) return false;
+          return verifiedOnly ? u.phoneVerified === true : true;
+        }) || null
+      );
+    }
+  },
+
   getUserPasswordHash: async (userId: string): Promise<string | null> => {
     if (isMongo) {
       const uDoc = await MongoUser.findOne({ id: userId }).select("passwordHash").lean() as any;
@@ -844,9 +948,344 @@ export const dbClient = {
     }
   },
 
+  /**
+   * Creates a Firebase-authenticated MongoDB user profile while enforcing uniqueness
+   * for firebaseUid, email, and verified E.164 phone number across both Mongo and JSON fallback.
+   */
+  createFirebaseUser: async (user: User): Promise<User> => {
+    const now = new Date().toISOString();
+    const normalizedPhone = user.phone ? normalizePhoneE164(user.phone) : "";
+    const record: User = {
+      ...user,
+      email: user.email.toLowerCase().trim(),
+      phone: normalizedPhone,
+      role: user.role === "superadmin" ? "superadmin" : user.role === "admin" ? "admin" : "customer",
+      accountStatus: user.accountStatus || (user.phoneVerified ? "active" : "pending_phone_verification"),
+      createdAt: user.createdAt || now,
+      updatedAt: now
+    };
+    validateModelData("User", record);
+
+    if (isMongo) {
+      try {
+        const doc = await MongoUser.create({
+          ...record,
+          passwordHash: ""
+        });
+        const obj = doc.toObject() as any;
+        delete obj.passwordHash;
+        delete obj.securityAnswer;
+        return obj;
+      } catch (err: any) {
+        if (err?.code === 11000) {
+          const dupErr: any = new Error("Duplicate account identity detected.");
+          dupErr.code = 11000;
+          dupErr.keyPattern = err.keyPattern || {};
+          throw dupErr;
+        }
+        throw err;
+      }
+    } else {
+      const db = loadLocalDB();
+      if (record.firebaseUid && db.users.some(u => u.firebaseUid === record.firebaseUid)) {
+        const dupErr: any = new Error("Firebase UID already registered.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { firebaseUid: 1 };
+        throw dupErr;
+      }
+      if (db.users.some(u => u.email.toLowerCase() === record.email)) {
+        const dupErr: any = new Error("Email already registered.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { email: 1 };
+        throw dupErr;
+      }
+      if (
+        record.phoneVerified &&
+        normalizedPhone &&
+        db.users.some(u => u.phoneVerified && normalizePhoneE164(u.phone) === normalizedPhone)
+      ) {
+        const dupErr: any = new Error("Mobile number already registered.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { phone: 1 };
+        throw dupErr;
+      }
+      db.users.push(record);
+      saveLocalDB(db);
+      return record;
+    }
+  },
+
+  /**
+   * Atomically updates/links Firebase identity fields onto an existing MongoDB user record,
+   * preserving its exact `id`, orders, addresses, loyalty points, and role.
+   */
+  linkFirebaseToUser: async (userId: string, updates: Partial<User>): Promise<User | null> => {
+    const safeUpdates: any = { ...updates, updatedAt: new Date().toISOString() };
+    if (safeUpdates.phone !== undefined && safeUpdates.phone !== "") {
+      safeUpdates.phone = normalizePhoneE164(safeUpdates.phone);
+    }
+
+    if (isMongo) {
+      try {
+        const updated = await MongoUser.findOneAndUpdate(
+          { id: userId },
+          { $set: safeUpdates },
+          { returnDocument: "after" }
+        )
+          .select("-passwordHash -securityAnswer")
+          .lean();
+        return updated as any;
+      } catch (err: any) {
+        if (err?.code === 11000) {
+          const dupErr: any = new Error("Identity already linked to another account.");
+          dupErr.code = 11000;
+          dupErr.keyPattern = err.keyPattern || {};
+          throw dupErr;
+        }
+        throw err;
+      }
+    } else {
+      const db = loadLocalDB();
+      const idx = db.users.findIndex(u => u.id === userId);
+      if (idx === -1) return null;
+
+      if (
+        safeUpdates.firebaseUid &&
+        db.users.some(u => u.id !== userId && u.firebaseUid === safeUpdates.firebaseUid)
+      ) {
+        const dupErr: any = new Error("Firebase UID already linked.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { firebaseUid: 1 };
+        throw dupErr;
+      }
+
+      const willBeVerified =
+        safeUpdates.phoneVerified !== undefined ? safeUpdates.phoneVerified : db.users[idx].phoneVerified;
+      const targetPhone =
+        safeUpdates.phone !== undefined ? safeUpdates.phone : normalizePhoneE164(db.users[idx].phone);
+
+      if (
+        willBeVerified &&
+        targetPhone &&
+        db.users.some(
+          u => u.id !== userId && u.phoneVerified && normalizePhoneE164(u.phone) === targetPhone
+        )
+      ) {
+        const dupErr: any = new Error("Mobile number already linked to another account.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { phone: 1 };
+        throw dupErr;
+      }
+
+      db.users[idx] = { ...db.users[idx], ...safeUpdates };
+      saveLocalDB(db);
+      return db.users[idx];
+    }
+  },
+
+  hasOfferRedemption: async (offerKey: string, phone: string): Promise<boolean> => {
+    const phoneNormalized = normalizePhoneE164(phone);
+    if (!offerKey || !phoneNormalized) return false;
+    if (isMongo) {
+      const found = await MongoOfferRedemption.findOne({ offerKey, phoneNormalized }).select("id").lean();
+      return !!found;
+    } else {
+      const list = loadLocalDB().offerRedemptions || [];
+      return list.some(r => r.offerKey === offerKey && r.phoneNormalized === phoneNormalized);
+    }
+  },
+
+  /**
+   * Atomically reserves a per-verified-phone offer benefit (signup bonus, first-order promo, etc.).
+   * Protected by a unique compound index ({ offerKey, phoneNormalized }) in MongoDB
+   * and synchronous check-and-write in JSON fallback.
+   */
+  claimOfferRedemptionAtomic: async (input: {
+    offerKey: string;
+    phone: string;
+    userId: string;
+    orderId?: string;
+    metadata?: Record<string, any>;
+  }): Promise<{ claimed: boolean; alreadyRedeemed: boolean; record?: OfferRedemption }> => {
+    const phoneNormalized = normalizePhoneE164(input.phone);
+    if (!input.offerKey || !phoneNormalized) {
+      return { claimed: false, alreadyRedeemed: false };
+    }
+
+    const record: OfferRedemption = {
+      id: `or_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+      offerKey: input.offerKey,
+      phoneNormalized,
+      userId: input.userId,
+      orderId: input.orderId,
+      createdAt: new Date().toISOString(),
+      metadata: input.metadata
+    };
+
+    if (isMongo) {
+      try {
+        await MongoOfferRedemption.create(record);
+        return { claimed: true, alreadyRedeemed: false, record };
+      } catch (err: any) {
+        if (err?.code === 11000) {
+          return { claimed: false, alreadyRedeemed: true };
+        }
+        throw err;
+      }
+    } else {
+      const db = loadLocalDB();
+      if (!db.offerRedemptions) db.offerRedemptions = [];
+      const exists = db.offerRedemptions.some(
+        r => r.offerKey === record.offerKey && r.phoneNormalized === phoneNormalized
+      );
+      if (exists) {
+        return { claimed: false, alreadyRedeemed: true };
+      }
+      db.offerRedemptions.push(record);
+      saveLocalDB(db);
+      return { claimed: true, alreadyRedeemed: false, record };
+    }
+  },
+
+  releaseOfferRedemption: async (offerKey: string, phone: string): Promise<void> => {
+    const phoneNormalized = normalizePhoneE164(phone);
+    if (!offerKey || !phoneNormalized) return;
+    if (isMongo) {
+      await MongoOfferRedemption.deleteOne({ offerKey, phoneNormalized });
+    } else {
+      const db = loadLocalDB();
+      if (!db.offerRedemptions) return;
+      db.offerRedemptions = db.offerRedemptions.filter(
+        r => !(r.offerKey === offerKey && r.phoneNormalized === phoneNormalized)
+      );
+      saveLocalDB(db);
+    }
+  },
+
+  countActiveSuperadmins: async (): Promise<number> => {
+    if (isMongo) {
+      return MongoUser.countDocuments({
+        role: "superadmin",
+        accountStatus: "active",
+        phoneVerified: true
+      });
+    } else {
+      const db = loadLocalDB();
+      return db.users.filter(
+        u => u.role === "superadmin" && u.accountStatus === "active" && u.phoneVerified === true
+      ).length;
+    }
+  },
+
+  createAdminInvitation: async (record: AdminInvitationRecord): Promise<AdminInvitation> => {
+    const clean: AdminInvitationRecord = {
+      ...record,
+      email: record.email.toLowerCase().trim(),
+      phone: normalizePhoneE164(record.phone),
+      role: record.role === "superadmin" ? "superadmin" : "admin",
+      status: "pending"
+    };
+    if (isMongo) {
+      await MongoAdminInvitation.create(clean);
+    } else {
+      const db = loadLocalDB();
+      if (!db.adminInvitations) db.adminInvitations = [];
+      db.adminInvitations.unshift(clean);
+      saveLocalDB(db);
+    }
+    const { tokenHash: _hidden, ...safe } = clean;
+    return safe;
+  },
+
+  getAdminInvitations: async (): Promise<AdminInvitation[]> => {
+    const nowMs = Date.now();
+    const mapSafe = (r: any): AdminInvitation => {
+      const copy = { ...r };
+      delete copy.tokenHash;
+      delete copy._id;
+      delete copy.__v;
+      if (copy.status === "pending" && new Date(copy.expiresAt).getTime() <= nowMs) {
+        copy.status = "expired";
+      }
+      return copy as AdminInvitation;
+    };
+    if (isMongo) {
+      const list = await MongoAdminInvitation.find({}).sort({ createdAt: -1 }).lean();
+      return list.map(mapSafe);
+    } else {
+      const list = loadLocalDB().adminInvitations || [];
+      return list.map(mapSafe);
+    }
+  },
+
+  getAdminInvitationByTokenHash: async (tokenHash: string): Promise<AdminInvitationRecord | null> => {
+    if (!tokenHash) return null;
+    if (isMongo) {
+      return MongoAdminInvitation.findOne({ tokenHash }).lean() as any;
+    } else {
+      const list = loadLocalDB().adminInvitations || [];
+      return list.find(i => i.tokenHash === tokenHash) || null;
+    }
+  },
+
+  acceptAdminInvitationAtomic: async (tokenHash: string, acceptedByUserId: string): Promise<AdminInvitationRecord | null> => {
+    const nowIso = new Date().toISOString();
+    if (isMongo) {
+      const updated = await MongoAdminInvitation.findOneAndUpdate(
+        { tokenHash, status: "pending", expiresAt: { $gt: nowIso } },
+        { $set: { status: "accepted", acceptedAt: nowIso, acceptedByUserId } },
+        { returnDocument: "after" }
+      ).lean();
+      return updated as any;
+    } else {
+      const db = loadLocalDB();
+      if (!db.adminInvitations) return null;
+      const idx = db.adminInvitations.findIndex(
+        i => i.tokenHash === tokenHash && i.status === "pending" && new Date(i.expiresAt).getTime() > Date.now()
+      );
+      if (idx === -1) return null;
+      db.adminInvitations[idx] = {
+        ...db.adminInvitations[idx],
+        status: "accepted",
+        acceptedAt: nowIso,
+        acceptedByUserId
+      };
+      saveLocalDB(db);
+      return db.adminInvitations[idx];
+    }
+  },
+
+  revokeAdminInvitation: async (id: string, revokedBy: string): Promise<AdminInvitation | null> => {
+    const nowIso = new Date().toISOString();
+    if (isMongo) {
+      const updated = await MongoAdminInvitation.findOneAndUpdate(
+        { id, status: "pending" },
+        { $set: { status: "revoked", revokedAt: nowIso, revokedBy } },
+        { returnDocument: "after" }
+      )
+        .select("-tokenHash")
+        .lean();
+      return updated as any;
+    } else {
+      const db = loadLocalDB();
+      if (!db.adminInvitations) return null;
+      const idx = db.adminInvitations.findIndex(i => i.id === id && i.status === "pending");
+      if (idx === -1) return null;
+      db.adminInvitations[idx] = {
+        ...db.adminInvitations[idx],
+        status: "revoked",
+        revokedAt: nowIso,
+        revokedBy
+      };
+      saveLocalDB(db);
+      const { tokenHash: _hidden, ...safe } = db.adminInvitations[idx];
+      return safe;
+    }
+  },
+
   updateUser: async (userId: string, updates: Partial<User>, newPasswordHash?: string): Promise<User | null> => {
     if (isMongo) {
-      const updateData: any = { ...updates };
+      const updateData: any = { ...updates, updatedAt: new Date().toISOString() };
       if (newPasswordHash) {
         updateData.passwordHash = newPasswordHash;
       }
@@ -860,7 +1299,7 @@ export const dbClient = {
       const db = loadLocalDB();
       const idx = db.users.findIndex(u => u.id === userId);
       if (idx === -1) return null;
-      db.users[idx] = { ...db.users[idx], ...updates };
+      db.users[idx] = { ...db.users[idx], ...updates, updatedAt: new Date().toISOString() };
       if (newPasswordHash) {
         db.passwords[userId] = newPasswordHash;
       }

@@ -6,14 +6,13 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { createServer } from "http";
 import { Server } from "socket.io";
-import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import { v2 as cloudinary } from "cloudinary";
 import multer from "multer";
 import fs from "fs";
 import crypto from "crypto";
 import Razorpay from "razorpay";
-import { Product, User, Order, Message, PaymentRecord, RewardsConfig } from "./src/types";
+import { Product, User, Order, Message, PaymentRecord, RewardsConfig, isAdminRole, isSuperadminRole } from "./src/types";
 import {
   DEFAULT_REWARDS_CONFIG,
   calculateOrderRewards,
@@ -38,9 +37,120 @@ import { NotificationService } from "./server/services/notificationService";
 import { TrackingService } from "./server/services/trackingService";
 import { createNotificationRoutes } from "./server/routes/notificationRoutes";
 
+import {
+  isFirebaseAdminConfigured,
+  verifyFirebaseIdToken,
+  revokeFirebaseUserTokens,
+} from "./server/firebaseAdmin";
+import { normalizePhoneE164 } from "./src/utils/phone";
+
 const PORT = 3000;
-const JWT_SECRET = process.env.JWT_SECRET || "JANUZEN_JWT_SECRET_KEY";
-const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || "phoenix123&";
+const SIGNUP_BONUS_POINTS = Math.max(0, Math.floor(Number(process.env.SIGNUP_BONUS_POINTS ?? "50") || 0));
+
+function sanitizeUserForClient(user: any): User {
+  if (!user) return user;
+  const copy = { ...user };
+  delete copy.passwordHash;
+  delete copy.securityAnswer;
+  delete copy.securityQuestion;
+  delete copy._id;
+  delete copy.__v;
+  return copy as User;
+}
+
+function hashInvitationToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(String(rawToken || "").trim()).digest("hex");
+}
+
+function logAdminSecurityEvent(event: string, actorId: string, details: Record<string, any>) {
+  console.info(
+    `[ADMIN AUDIT] ${new Date().toISOString()} event=${event} actor=${actorId} ${JSON.stringify(details)}`
+  );
+}
+
+function extractAuthProviders(decoded: any): string[] {
+  const providers = new Set<string>();
+  const signInProvider = decoded?.firebase?.sign_in_provider;
+  if (typeof signInProvider === "string" && signInProvider) {
+    providers.add(signInProvider);
+  }
+  const identities = decoded?.firebase?.identities;
+  if (identities && typeof identities === "object") {
+    for (const key of Object.keys(identities)) {
+      if (key === "email") providers.add("password");
+      else if (key === "phone") providers.add("phone");
+      else if (key) providers.add(key);
+    }
+  }
+  return Array.from(providers);
+}
+
+function isFirstOrderOrOnePerPhoneCoupon(coupon: any): boolean {
+  if (!coupon) return false;
+  if (coupon.firstOrderOnly === true || coupon.onePerPhone === true) return true;
+  if (coupon.firstOrderOnly === false) return false;
+  const upper = String(coupon.code || "").toUpperCase();
+  return upper.startsWith("FIRST") || upper.startsWith("WELCOME") || upper.startsWith("SIGNUP");
+}
+
+function handleDuplicateIdentityError(err: any, res: any) {
+  const kp = err?.keyPattern || {};
+  if (kp.phone) {
+    return res.status(409).json({
+      code: "PHONE_ALREADY_REGISTERED",
+      error: "This mobile number is already registered with another JANUZEN account. Please sign in with that account."
+    });
+  }
+  if (kp.email) {
+    return res.status(409).json({
+      code: "EMAIL_ALREADY_REGISTERED",
+      error: "An account with this email already exists. Please sign in using your original method."
+    });
+  }
+  if (kp.firebaseUid) {
+    return res.status(409).json({
+      code: "FIREBASE_UID_ALREADY_LINKED",
+      error: "This login identity is already linked to another JANUZEN account."
+    });
+  }
+  return res.status(409).json({
+    code: "DUPLICATE_ACCOUNT",
+    error: "An account with these credentials already exists."
+  });
+}
+
+async function awardSignupBonusOncePerPhone(user: User, normalizedPhone: string): Promise<boolean> {
+  if (!SIGNUP_BONUS_POINTS || !normalizedPhone) return false;
+  try {
+    const claim = await dbClient.claimOfferRedemptionAtomic({
+      offerKey: "signup_bonus",
+      phone: normalizedPhone,
+      userId: user.id,
+      metadata: { bonusPoints: SIGNUP_BONUS_POINTS }
+    });
+    if (!claim.claimed) return false;
+
+    const { duplicate } = appendRewardTransaction({
+      userId: user.id,
+      userName: user.name,
+      userEmail: user.email,
+      type: "earn",
+      points: SIGNUP_BONUS_POINTS,
+      description: `Welcome bonus (${SIGNUP_BONUS_POINTS} pts) for verifying your mobile number`,
+      idempotencyKey: `signup_bonus_${normalizedPhone}`,
+      metadata: { pointValueInr: sanitizeRewardsConfig(systemSettings.rewardsConfig).pointValueInr }
+    });
+
+    if (!duplicate) {
+      await dbClient.updateUser(user.id, { signupBonusAwardedAt: new Date().toISOString() });
+      return true;
+    }
+    return false;
+  } catch (err: any) {
+    console.error("[SIGNUP BONUS] Failed to award bonus:", err?.message || err);
+    return false;
+  }
+}
 
 // Global Socket.IO instance reference for tracking session termination
 let ioInstance: any = null;
@@ -390,31 +500,128 @@ async function startServer() {
     next();
   });
 
-  // Authentication Middleware
-  const authenticateToken = (req: any, res: any, next: any) => {
+  // Helper: Verify Bearer Firebase ID token and attach req.firebaseUser + req.user (MongoDB profile)
+  const authenticateToken = async (req: any, res: any, next: any) => {
     const authHeader = req.headers["authorization"];
-    const token = authHeader && authHeader.split(" ")[1];
+    const token =
+      authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : "";
 
     if (!token) {
-      return res.status(401).json({ error: "Access token is missing" });
+      return res.status(401).json({ error: "Authentication token is missing.", code: "AUTH_TOKEN_MISSING" });
     }
 
     try {
-      const decoded: any = jwt.verify(token, JWT_SECRET);
-      req.user = decoded;
+      const decoded = await verifyFirebaseIdToken(token);
+      req.firebaseUser = decoded;
+
+      const dbUser = await dbClient.getUserByFirebaseUid(decoded.uid);
+      if (dbUser) {
+        if (dbUser.accountStatus === "suspended") {
+          return res.status(403).json({
+            error: "Your account has been suspended. Please contact JANUZEN support.",
+            code: "ACCOUNT_SUSPENDED"
+          });
+        }
+        req.user = sanitizeUserForClient(dbUser);
+      } else {
+        req.user = null;
+      }
+
       next();
-    } catch (err) {
-      return res.status(403).json({ error: "Access token is invalid or expired" });
+    } catch (err: any) {
+      if (err?.code === "FIREBASE_NOT_CONFIGURED") {
+        return res.status(503).json({
+          error: "Firebase Authentication is not yet configured on the server.",
+          code: "FIREBASE_NOT_CONFIGURED"
+        });
+      }
+      return res.status(401).json({
+        error: "Session expired or invalid. Please sign in again.",
+        code: "AUTH_TOKEN_INVALID"
+      });
     }
   };
 
+  // Middleware: Require an active MongoDB profile with a verified mobile number
+  const authenticateCustomer = (req: any, res: any, next: any) => {
+    authenticateToken(req, res, () => {
+      if (!req.user) {
+        return res.status(403).json({
+          error: "Please verify your mobile number to complete account setup.",
+          code: "PHONE_VERIFICATION_REQUIRED"
+        });
+      }
+      if (req.user.accountStatus === "suspended") {
+        return res.status(403).json({
+          error: "Your account has been suspended.",
+          code: "ACCOUNT_SUSPENDED"
+        });
+      }
+      if (req.user.accountStatus !== "active") {
+        return res.status(403).json({
+          error: "Your account is not active. Please complete mobile verification.",
+          code: "ACCOUNT_NOT_ACTIVE"
+        });
+      }
+      if (!req.user.phoneVerified || !req.user.phone) {
+        return res.status(403).json({
+          error: "Mandatory mobile OTP verification is required to continue.",
+          code: "PHONE_VERIFICATION_REQUIRED"
+        });
+      }
+      next();
+    });
+  };
+
+  // Middleware: Require an active, phone-verified admin or superadmin MongoDB account
   const authenticateAdmin = (req: any, res: any, next: any) => {
     authenticateToken(req, res, () => {
-      if (req.user && req.user.role === "admin") {
-        next();
-      } else {
-        res.status(403).json({ error: "Administrative privilege required" });
+      if (!req.user) {
+        return res.status(403).json({
+          error: "Administrative privilege required.",
+          code: "ADMIN_PROFILE_NOT_FOUND"
+        });
       }
+      if (!isAdminRole(req.user.role)) {
+        return res.status(403).json({
+          error: "Administrative privilege required.",
+          code: "ADMIN_PRIVILEGE_REQUIRED"
+        });
+      }
+      if (req.user.accountStatus === "suspended") {
+        return res.status(403).json({
+          error: "This administrator account has been suspended.",
+          code: "ACCOUNT_SUSPENDED"
+        });
+      }
+      if (req.user.phoneVerified !== true || !req.user.phone) {
+        return res.status(403).json({
+          error: "Mandatory mobile OTP verification is required for administrator access.",
+          code: "PHONE_VERIFICATION_REQUIRED"
+        });
+      }
+      if (req.user.accountStatus !== "active") {
+        return res.status(403).json({
+          error: "Administrator account is not active.",
+          code: "ACCOUNT_NOT_ACTIVE"
+        });
+      }
+      next();
+    });
+  };
+
+  // Middleware: Require an active, phone-verified superadmin MongoDB account
+  const authenticateSuperadmin = (req: any, res: any, next: any) => {
+    authenticateAdmin(req, res, () => {
+      if (!isSuperadminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: "Superadmin privilege is required for this action.",
+          code: "SUPERADMIN_PRIVILEGE_REQUIRED"
+        });
+      }
+      next();
     });
   };
 
@@ -492,201 +699,799 @@ async function startServer() {
     }
   });
 
-  // Auth: Register
-  app.post("/api/auth/register", async (req, res) => {
-    const { name, email, password, phone, address, role, adminKey, securityQuestion, securityAnswer, image } = req.body;
-    
-    if (!name || !email || !password) {
-      return res.status(400).json({ error: "Name, email, and password are required fields" });
-    }
+  // Auth: Server status check (safe public response, no secrets)
+  app.get("/api/auth/config", (_req, res) => {
+    res.json({
+      provider: "firebase",
+      firebaseConfigured: isFirebaseAdminConfigured(),
+      phoneVerificationRequired: true,
+      signupBonusPoints: SIGNUP_BONUS_POINTS
+    });
+  });
+
+  // Auth: Unified Firebase Sign-In / Sign-Up Sync
+  // Always derives identity (firebaseUid, verified email, verified phone_number) from the verified Firebase ID token.
+  // Never trusts client-submitted UID, phone, role, or verification status.
+  app.post("/api/auth/session", authenticateToken, async (req: any, res) => {
+    const decoded = req.firebaseUser;
+    const requestedName =
+      typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 100) : "";
+    const requestedAddress =
+      typeof req.body?.address === "string" ? req.body.address.trim().slice(0, 500) : "";
+
+    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    const tokenEmail = typeof decoded.email === "string" ? decoded.email.toLowerCase().trim() : "";
+    const tokenEmailVerified = !!decoded.email_verified;
+    const tokenName =
+      requestedName ||
+      (typeof decoded.name === "string" && decoded.name.trim().slice(0, 100)) ||
+      (tokenEmail ? tokenEmail.split("@")[0] : "JANUZEN Customer");
+    const tokenPicture =
+      typeof decoded.picture === "string" && /^https?:\/\//i.test(decoded.picture)
+        ? decoded.picture
+        : "";
+    const providers = extractAuthProviders(decoded);
 
     try {
-      const existing = await dbClient.getUserByEmail(email);
-      if (existing) {
-        return res.status(400).json({ error: "This email is already registered." });
+      // 1. Returning user matched strictly by firebaseUid
+      const existingByUid = await dbClient.getUserByFirebaseUid(decoded.uid);
+      if (existingByUid) {
+        if (existingByUid.accountStatus === "suspended") {
+          return res.status(403).json({
+            error: "Your account has been suspended. Please contact support.",
+            code: "ACCOUNT_SUSPENDED"
+          });
+        }
+
+        const updates: Partial<User> = {
+          emailVerified: existingByUid.emailVerified || tokenEmailVerified,
+          authProviders: Array.from(new Set([...(existingByUid.authProviders || []), ...providers]))
+        };
+        if (tokenPicture && !existingByUid.image) {
+          updates.image = tokenPicture;
+        }
+
+        // If Firebase token carries a newly verified phone, link it after uniqueness check
+        let effectivePhone = normalizePhoneE164(existingByUid.phone);
+        let effectivePhoneVerified = !!existingByUid.phoneVerified;
+        if (tokenPhone && (!existingByUid.phoneVerified || effectivePhone !== tokenPhone)) {
+          const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+          if (phoneOwner && phoneOwner.id !== existingByUid.id) {
+            return res.status(409).json({
+              code: "PHONE_ALREADY_REGISTERED",
+              error: "This mobile number is already registered with another JANUZEN account."
+            });
+          }
+          updates.phone = tokenPhone;
+          updates.phoneVerified = true;
+          updates.accountStatus = "active";
+          effectivePhone = tokenPhone;
+          effectivePhoneVerified = true;
+        }
+
+        const updated = (await dbClient.linkFirebaseToUser(existingByUid.id, updates)) || existingByUid;
+        let signupBonusAwarded = false;
+        if (effectivePhoneVerified && effectivePhone && !updated.signupBonusAwardedAt) {
+          signupBonusAwarded = await awardSignupBonusOncePerPhone(updated, effectivePhone);
+        }
+
+        const fresh = (await dbClient.getUserById(existingByUid.id)) || updated;
+        return res.json({
+          user: sanitizeUserForClient(fresh),
+          isNewUser: false,
+          needsPhoneVerification: !fresh.phoneVerified || !fresh.phone,
+          signupBonusAwarded
+        });
       }
 
-      let resolvedRole: "customer" | "admin" = "customer";
-      if (role === "admin") {
-        if (adminKey === ADMIN_SECRET_KEY) {
-          resolvedRole = "admin";
-        } else {
-          return res.status(403).json({ error: "Invalid Admin secret key provided." });
+      // 2. First time seeing this Firebase UID: check if email already exists (NEVER auto-merge solely by email!)
+      if (tokenEmail) {
+        const existingByEmail = await dbClient.getUserByEmail(tokenEmail);
+        if (existingByEmail) {
+          return res.status(409).json({
+            code: existingByEmail.firebaseUid ? "EMAIL_EXISTS_DIFFERENT_PROVIDER" : "LEGACY_ACCOUNT_EXISTS",
+            email: tokenEmail,
+            error: existingByEmail.firebaseUid
+              ? "An account with this email already exists. Please sign in with your original login method (Google, Email/Password, or linked Mobile OTP)."
+              : "We found your existing JANUZEN account. Please verify your previous password and mobile OTP to securely link it and keep your orders and rewards."
+          });
         }
       }
 
-      const salt = bcrypt.genSaltSync(12);
-      const hash = bcrypt.hashSync(password, salt);
-      
+      // 3. New account: mandatory Firebase SMS OTP phone verification MUST be complete before account creation
+      if (!tokenPhone) {
+        return res.json({
+          user: null,
+          isNewUser: true,
+          needsPhoneVerification: true,
+          firebaseProfile: {
+            email: tokenEmail,
+            emailVerified: tokenEmailVerified,
+            name: tokenName,
+            image: tokenPicture,
+            providers
+          }
+        });
+      }
+
+      // 4. Reject duplicate verified mobile number before creating account
+      const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+      if (phoneOwner) {
+        return res.status(409).json({
+          code: "PHONE_ALREADY_REGISTERED",
+          error: "This mobile number is already registered with another JANUZEN account. Please sign in instead."
+        });
+      }
+
+      // 5. Phone-only OTP login with no MongoDB account yet and no email provided
+      if (!tokenEmail) {
+        return res.json({
+          user: null,
+          isNewUser: true,
+          needsProfileCompletion: true,
+          needsPhoneVerification: false,
+          firebaseProfile: {
+            phone: tokenPhone,
+            name: tokenName,
+            image: tokenPicture,
+            providers
+          }
+        });
+      }
+
+      // 6. Create new customer account (ALWAYS role: "customer" — never accepts admin role/key publicly!)
       const newUser: User = {
-        id: "u_" + Date.now(),
-        name,
-        email: email.toLowerCase(),
-        phone: phone || "",
-        address: address || "",
-        role: resolvedRole,
-        image: image || "",
-        securityQuestion: securityQuestion || "What was your childhood nickname?",
-        securityAnswer: securityAnswer || "satya"
+        id: "u_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
+        firebaseUid: decoded.uid,
+        name: tokenName,
+        email: tokenEmail,
+        emailVerified: tokenEmailVerified,
+        phone: tokenPhone,
+        phoneVerified: true,
+        role: "customer",
+        accountStatus: "active",
+        authProviders: providers,
+        legacyAccount: false,
+        address: requestedAddress,
+        image: tokenPicture
       };
 
-      await dbClient.createUser(newUser, hash);
+      const created = await dbClient.createFirebaseUser(newUser);
+      const signupBonusAwarded = await awardSignupBonusOncePerPhone(created, tokenPhone);
 
-      const token = jwt.sign(
-        { id: newUser.id, name: newUser.name, email: newUser.email, role: newUser.role },
-        JWT_SECRET,
-        { expiresIn: "7d" }
-      );
-
-      // Track the session write
-      await dbClient.createSession(newUser.id, newUser.name, newUser.email, token);
-
-      // Async send welcome email via Brevo
-      EmailService.sendWelcomeEmail(newUser.email, newUser.name).catch((err) => {
-        console.error("[EMAIL ERROR] Failed to send Welcome Email to " + newUser.email + ":", err.message || err);
+      // Async send welcome email via existing Brevo integration
+      EmailService.sendWelcomeEmail(created.email, created.name).catch((err) => {
+        console.error("[EMAIL ERROR] Failed to send Welcome Email to " + created.email + ":", err?.message || err);
       });
 
-      res.status(201).json({
+      const fresh = (await dbClient.getUserById(created.id)) || created;
+      return res.status(201).json({
         message: "Registration successful. Welcome to JANUZEN!",
-        token,
-        user: newUser
+        user: sanitizeUserForClient(fresh),
+        isNewUser: true,
+        needsPhoneVerification: false,
+        signupBonusAwarded
       });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: "Internal server error during registration." });
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        return handleDuplicateIdentityError(err, res);
+      }
+      console.error("[AUTH SESSION] Error:", err);
+      return res.status(500).json({ error: "Internal server error during authentication." });
     }
   });
 
-  // Auth: Login
-  app.post("/api/auth/login", async (req, res) => {
-    const { email, password } = req.body;
+  // Auth: Complete phone-first signup after user verifies mobile OTP and supplies name + email
+  app.post("/api/auth/complete-phone-signup", authenticateToken, async (req: any, res) => {
+    const decoded = req.firebaseUser;
+    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    if (!tokenPhone) {
+      return res.status(400).json({
+        code: "PHONE_VERIFICATION_REQUIRED",
+        error: "A Firebase-verified mobile number is required."
+      });
+    }
 
-    if (!email || !password) {
-      return res.status(400).json({ error: "Email and password are required fields" });
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 100) : "";
+    const email = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
+    if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: "Please provide a valid full name and email address." });
     }
 
     try {
-      const user = await dbClient.getUserByEmail(email);
-      if (!user) {
-        return res.status(401).json({ error: "Invalid email or password." });
+      const existingByUid = await dbClient.getUserByFirebaseUid(decoded.uid);
+      if (existingByUid) {
+        return res.json({ user: sanitizeUserForClient(existingByUid), isNewUser: false });
+      }
+      const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+      if (phoneOwner) {
+        return res.status(409).json({
+          code: "PHONE_ALREADY_REGISTERED",
+          error: "This mobile number is already registered with another JANUZEN account."
+        });
+      }
+      const emailOwner = await dbClient.getUserByEmail(email);
+      if (emailOwner) {
+        return res.status(409).json({
+          code: emailOwner.firebaseUid ? "EMAIL_EXISTS_DIFFERENT_PROVIDER" : "LEGACY_ACCOUNT_EXISTS",
+          error: emailOwner.firebaseUid
+            ? "This email is already registered with another account. Please sign in with your original method."
+            : "This email belongs to a legacy account. Please use legacy account verification to link it."
+        });
       }
 
-      const hash = await dbClient.getUserPasswordHash(user.id);
-      if (!hash || !bcrypt.compareSync(password, hash)) {
-        return res.status(401).json({ error: "Invalid email or password." });
-      }
-
-      const token = jwt.sign(
-        { id: user.id, name: user.name, email: user.email, role: user.role },
-        JWT_SECRET,
-        { expiresIn: "7d" }
-      );
-
-      // Track the session write
-      await dbClient.createSession(user.id, user.name, user.email, token);
-
-      res.json({
-        message: "Login successful.",
-        token,
-        user
+      const created = await dbClient.createFirebaseUser({
+        id: "u_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
+        firebaseUid: decoded.uid,
+        name,
+        email,
+        emailVerified: !!decoded.email_verified,
+        phone: tokenPhone,
+        phoneVerified: true,
+        role: "customer",
+        accountStatus: "active",
+        authProviders: extractAuthProviders(decoded),
+        legacyAccount: false,
+        address: "",
+        image: ""
       });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: "Internal server error during login." });
+
+      const signupBonusAwarded = await awardSignupBonusOncePerPhone(created, tokenPhone);
+      EmailService.sendWelcomeEmail(created.email, created.name).catch((err) => {
+        console.error("[EMAIL ERROR] Failed to send Welcome Email:", err?.message || err);
+      });
+
+      const fresh = (await dbClient.getUserById(created.id)) || created;
+      return res.status(201).json({
+        message: "Account created successfully!",
+        user: sanitizeUserForClient(fresh),
+        isNewUser: true,
+        signupBonusAwarded
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) return handleDuplicateIdentityError(err, res);
+      console.error("[COMPLETE PHONE SIGNUP] Error:", err);
+      return res.status(500).json({ error: "Failed to complete account registration." });
     }
   });
 
-  // Auth: Profile
+  // Auth: Link verified Firebase phone number to existing authenticated MongoDB user
+  app.post("/api/auth/link-phone", authenticateToken, async (req: any, res) => {
+    const decoded = req.firebaseUser;
+    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+
+    if (!tokenPhone) {
+      return res.status(400).json({
+        code: "PHONE_VERIFICATION_REQUIRED",
+        error: "Your Firebase session does not contain a verified mobile number yet."
+      });
+    }
+    if (!req.user) {
+      return res.status(404).json({
+        error: "No JANUZEN account found for this login. Please finish signup first."
+      });
+    }
+
+    try {
+      const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+      if (phoneOwner && phoneOwner.id !== req.user.id) {
+        return res.status(409).json({
+          code: "PHONE_ALREADY_REGISTERED",
+          error: "This mobile number is already linked to another JANUZEN account."
+        });
+      }
+
+      const updated = await dbClient.linkFirebaseToUser(req.user.id, {
+        phone: tokenPhone,
+        phoneVerified: true,
+        accountStatus: "active",
+        authProviders: Array.from(new Set([...(req.user.authProviders || []), ...extractAuthProviders(decoded), "phone"]))
+      });
+
+      if (!updated) {
+        return res.status(404).json({ error: "User record not found." });
+      }
+
+      const signupBonusAwarded = !updated.signupBonusAwardedAt
+        ? await awardSignupBonusOncePerPhone(updated, tokenPhone)
+        : false;
+      const fresh = (await dbClient.getUserById(req.user.id)) || updated;
+
+      return res.json({
+        message: "Mobile number verified and linked successfully.",
+        user: sanitizeUserForClient(fresh),
+        signupBonusAwarded
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) return handleDuplicateIdentityError(err, res);
+      console.error("[LINK PHONE] Error:", err);
+      return res.status(500).json({ error: "Failed to link mobile number." });
+    }
+  });
+
+  // Auth: Safe Migration Endpoint for Legacy bcrypt Accounts
+  // Requires a valid Firebase ID token containing a verified phone number AND proof of the legacy password.
+  // Preserves exact MongoDB user ID, orders, addresses, loyalty points, coupons, and role (including admin).
+  app.post("/api/auth/legacy/migrate", authenticateToken, async (req: any, res) => {
+    const decoded = req.firebaseUser;
+    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    const email = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!tokenPhone) {
+      return res.status(400).json({
+        code: "PHONE_VERIFICATION_REQUIRED",
+        error: "Please verify your mobile number with OTP before migrating your existing account."
+      });
+    }
+    if (!email || !password) {
+      return res.status(400).json({ error: "Existing email and password are required to verify ownership." });
+    }
+
+    try {
+      const legacyUser = await dbClient.getUserByEmail(email);
+      if (!legacyUser) {
+        return res.status(401).json({ error: "Invalid email or password." });
+      }
+      if (legacyUser.firebaseUid && legacyUser.firebaseUid !== decoded.uid) {
+        return res.status(409).json({
+          error: "This account has already been migrated to Firebase Authentication. Please sign in normally."
+        });
+      }
+
+      const hash = await dbClient.getUserPasswordHash(legacyUser.id);
+      if (!hash || !bcrypt.compareSync(password, hash)) {
+        return res.status(401).json({ error: "Invalid legacy password. Please try again." });
+      }
+
+      const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+      if (phoneOwner && phoneOwner.id !== legacyUser.id) {
+        return res.status(409).json({
+          code: "PHONE_ALREADY_REGISTERED",
+          error: "This mobile number is already registered with another JANUZEN account."
+        });
+      }
+
+      const migrated = await dbClient.linkFirebaseToUser(legacyUser.id, {
+        firebaseUid: decoded.uid,
+        phone: tokenPhone,
+        phoneVerified: true,
+        emailVerified: legacyUser.emailVerified || !!decoded.email_verified,
+        accountStatus: "active",
+        legacyAccount: false,
+        authProviders: Array.from(new Set([...(legacyUser.authProviders || []), ...extractAuthProviders(decoded)]))
+      });
+
+      if (!migrated) {
+        return res.status(500).json({ error: "Migration update failed." });
+      }
+
+      return res.json({
+        message: "Your existing JANUZEN account has been upgraded! All orders, addresses, and rewards are preserved.",
+        user: sanitizeUserForClient(migrated)
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) return handleDuplicateIdentityError(err, res);
+      console.error("[LEGACY MIGRATE] Error:", err);
+      return res.status(500).json({ error: "Failed to migrate existing account." });
+    }
+  });
+
+  // Auth: Profile (returns sanitized MongoDB user profile)
   app.get("/api/auth/profile", authenticateToken, async (req: any, res) => {
     try {
-      const user = await dbClient.getUserByEmail(req.user.email);
-      if (!user) {
-        return res.status(404).json({ error: "Profile not found." });
+      if (!req.user) {
+        return res.status(404).json({
+          error: "Profile setup not complete.",
+          code: "PHONE_VERIFICATION_REQUIRED"
+        });
       }
-      res.json({ user });
+      res.json({ user: sanitizeUserForClient(req.user) });
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Internal server error retrieving profile." });
     }
   });
 
-  // Auth: Update Profile
-  app.put("/api/auth/profile", authenticateToken, async (req: any, res) => {
-    const { name, phone, address, image, password } = req.body;
+  // Auth: Update Profile (strictly forbids modifying role, phone, phoneVerified, firebaseUid, email, accountStatus, or password)
+  app.put("/api/auth/profile", authenticateCustomer, async (req: any, res) => {
+    const { name, address, image } = req.body || {};
     try {
-      const user = await dbClient.getUserByEmail(req.user.email);
-      if (!user) {
-        return res.status(404).json({ error: "Profile not found." });
-      }
-
       const updates: Partial<User> = {};
-      if (name) updates.name = name;
-      if (phone !== undefined) updates.phone = phone;
-      if (address !== undefined) updates.address = address;
-      if (image !== undefined) updates.image = image;
-
-      let newPasswordHash: string | undefined;
-      if (password) {
-        const salt = bcrypt.genSaltSync(12);
-        newPasswordHash = bcrypt.hashSync(password, salt);
+      if (typeof name === "string" && name.trim()) updates.name = name.trim().slice(0, 100);
+      if (typeof address === "string") updates.address = address.trim().slice(0, 500);
+      if (typeof image === "string") {
+        if (image && (!/^(https?:\/\/|\/)/i.test(image) || /base64|data:/i.test(image))) {
+          return res.status(400).json({ error: "Profile image must be a valid URL." });
+        }
+        updates.image = image;
       }
 
-      const updatedUser = await dbClient.updateUser(user.id, updates, newPasswordHash);
-      res.json({ message: "Profile updated successfully.", user: updatedUser });
+      const updatedUser = await dbClient.updateUser(req.user.id, updates);
+      res.json({
+        message: "Profile updated successfully.",
+        user: sanitizeUserForClient(updatedUser)
+      });
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Internal server error updating profile information." });
     }
   });
 
-  // Auth: Get Security Question
-  app.get("/api/auth/security-question", async (req, res) => {
-    const { email } = req.query;
-    if (!email) {
-      return res.status(400).json({ error: "Email parameter is required." });
+  // Retired legacy endpoints (kept returning 410 Gone so clients & bots clearly see Firebase Auth is active)
+  const retiredLegacyAuthHandler = (_req: any, res: any) =>
+    res.status(410).json({
+      code: "LEGACY_AUTH_RETIRED",
+      error: "This authentication endpoint has been upgraded to Firebase Authentication with mandatory mobile OTP verification."
+    });
+
+  app.post("/api/auth/register", retiredLegacyAuthHandler);
+  app.post("/api/auth/login", retiredLegacyAuthHandler);
+  app.get("/api/auth/security-question", retiredLegacyAuthHandler);
+  app.post("/api/auth/recover-password", retiredLegacyAuthHandler);
+
+  // Admin Auth: Verify Firebase ID token + MongoDB role, phone verification, and active status
+  app.post("/api/admin/auth/verify", authenticateAdmin, (req: any, res) => {
+    res.json({
+      authorized: true,
+      isSuperadmin: isSuperadminRole(req.user.role),
+      user: sanitizeUserForClient(req.user)
+    });
+  });
+
+  // Accept a single-use admin invitation using a Firebase-verified ID token
+  // Role is derived strictly from the server-side invitation record, never from frontend input.
+  app.post("/api/admin/invitations/accept", authenticateToken, async (req: any, res) => {
+    const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+    if (!rawToken || rawToken.length < 32) {
+      return res.status(400).json({ error: "A valid invitation token is required." });
     }
-    try {
-      const user = await dbClient.getUserByEmail(email as string);
-      if (!user) {
-        return res.status(404).json({ error: "No registered accounts found with this email." });
-      }
-      res.json({ 
-        securityQuestion: user.securityQuestion || "What was your childhood nickname?" 
+
+    const decoded = req.firebaseUser;
+    const tokenEmail = typeof decoded?.email === "string" ? decoded.email.toLowerCase().trim() : "";
+    const tokenPhone = normalizePhoneE164(decoded?.phone_number);
+    if (!tokenEmail) {
+      return res.status(400).json({
+        error: "Please sign in with an email-enabled Firebase account matching your invitation."
       });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: "Database retrieval error." });
+    }
+    if (!tokenPhone) {
+      return res.status(400).json({
+        code: "PHONE_VERIFICATION_REQUIRED",
+        error: "Mandatory mobile OTP verification is required before accepting an admin invitation."
+      });
+    }
+
+    try {
+      const tokenHash = hashInvitationToken(rawToken);
+      const invite = await dbClient.getAdminInvitationByTokenHash(tokenHash);
+      if (!invite || invite.status !== "pending") {
+        return res.status(404).json({ error: "This invitation link is invalid or has already been used." });
+      }
+      if (new Date(invite.expiresAt).getTime() <= Date.now()) {
+        return res.status(410).json({ error: "This invitation link has expired. Ask a superadmin to issue a new one." });
+      }
+      if (invite.email.toLowerCase().trim() !== tokenEmail) {
+        return res.status(403).json({
+          error: "Your verified Firebase email does not match the invited email address."
+        });
+      }
+      if (normalizePhoneE164(invite.phone) !== tokenPhone) {
+        return res.status(403).json({
+          error: "Your verified mobile number does not match the mobile number listed on this invitation."
+        });
+      }
+
+      // Check existing account by Firebase UID or email
+      const existingByUid = await dbClient.getUserByFirebaseUid(decoded.uid);
+      const existingByEmail = await dbClient.getUserByEmail(tokenEmail);
+      const existingPhoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+
+      if (existingByUid && existingByEmail && existingByUid.id !== existingByEmail.id) {
+        return res.status(409).json({
+          error: "This email and Firebase account conflict with two separate JANUZEN profiles."
+        });
+      }
+      const targetUser = existingByUid || existingByEmail;
+      if (existingPhoneOwner && (!targetUser || existingPhoneOwner.id !== targetUser.id)) {
+        return res.status(409).json({
+          code: "PHONE_ALREADY_REGISTERED",
+          error: "This mobile number is already linked to another JANUZEN account."
+        });
+      }
+      if (existingByEmail && existingByEmail.firebaseUid && existingByEmail.firebaseUid !== decoded.uid) {
+        return res.status(409).json({
+          code: "EMAIL_EXISTS_DIFFERENT_PROVIDER",
+          error: "This email is already linked to another Firebase login method. Please sign in with that method first."
+        });
+      }
+
+      // Atomically consume the invitation before modifying/creating the privileged account
+      const consumed = await dbClient.acceptAdminInvitationAtomic(tokenHash, targetUser?.id || decoded.uid);
+      if (!consumed) {
+        return res.status(409).json({ error: "This invitation has already been used or expired." });
+      }
+
+      const assignedRole = consumed.role === "superadmin" ? "superadmin" : "admin";
+      let resultUser: User | null = null;
+
+      if (targetUser) {
+        resultUser = await dbClient.linkFirebaseToUser(targetUser.id, {
+          firebaseUid: decoded.uid,
+          phone: tokenPhone,
+          phoneVerified: true,
+          emailVerified: targetUser.emailVerified || !!decoded.email_verified,
+          role: assignedRole,
+          accountStatus: "active",
+          legacyAccount: false,
+          authProviders: Array.from(new Set([...(targetUser.authProviders || []), ...extractAuthProviders(decoded)]))
+        });
+      } else {
+        const displayName =
+          (typeof decoded.name === "string" && decoded.name.trim().slice(0, 100)) ||
+          tokenEmail.split("@")[0];
+        resultUser = await dbClient.createFirebaseUser({
+          id: "u_admin_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
+          firebaseUid: decoded.uid,
+          name: displayName,
+          email: tokenEmail,
+          emailVerified: !!decoded.email_verified,
+          phone: tokenPhone,
+          phoneVerified: true,
+          role: assignedRole,
+          accountStatus: "active",
+          authProviders: extractAuthProviders(decoded),
+          legacyAccount: false,
+          address: "",
+          image: ""
+        });
+      }
+
+      if (!resultUser) {
+        return res.status(500).json({ error: "Failed to activate administrator account." });
+      }
+
+      logAdminSecurityEvent("INVITATION_ACCEPTED", resultUser.id, {
+        invitationId: consumed.id,
+        role: assignedRole,
+        email: tokenEmail
+      });
+
+      return res.json({
+        message: `Invitation accepted! Your account now has ${assignedRole} access.`,
+        user: sanitizeUserForClient(resultUser)
+      });
+    } catch (err: any) {
+      if (err?.code === 11000) return handleDuplicateIdentityError(err, res);
+      console.error("[ADMIN INVITE ACCEPT] Error:", err);
+      return res.status(500).json({ error: "Failed to accept admin invitation." });
     }
   });
 
-  // Auth: Recover/Reset Password
-  app.post("/api/auth/recover-password", async (req, res) => {
-    const { email, securityAnswer, newPassword } = req.body;
-    if (!email || !securityAnswer || !newPassword) {
-      return res.status(400).json({ error: "Email, security answer, and new password are required." });
-    }
+  // Superadmin-only: List admin/superadmin accounts and invitations
+  app.get("/api/superadmin/admins", authenticateSuperadmin, async (_req, res) => {
     try {
-      const user = await dbClient.getUserByEmail(email);
-      if (!user) {
-        return res.status(404).json({ error: "Incorrect credentials or account not found." });
+      const [allUsers, invitations] = await Promise.all([
+        dbClient.getUsers(),
+        dbClient.getAdminInvitations()
+      ]);
+      const admins = allUsers
+        .filter((u) => isAdminRole(u.role))
+        .map((u) => sanitizeUserForClient(u));
+      res.json({ admins, invitations });
+    } catch (err) {
+      console.error("[SUPERADMIN LIST] Error:", err);
+      res.status(500).json({ error: "Failed to load admin accounts and invitations." });
+    }
+  });
+
+  // Superadmin-only: Promote an existing phone-verified MongoDB user to admin/superadmin (preserves MongoDB ID)
+  app.post("/api/superadmin/admins", authenticateSuperadmin, async (req: any, res) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
+    const targetRole = req.body?.role === "superadmin" ? "superadmin" : "admin";
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: "A valid email address is required." });
+    }
+
+    try {
+      const existing = await dbClient.getUserByEmail(email);
+      if (!existing) {
+        return res.status(404).json({
+          code: "USER_NOT_FOUND",
+          error: "No registered user found with that email. Use the secure Admin Invitation link to onboard a new administrator."
+        });
       }
-      if (!user.securityAnswer || user.securityAnswer.toLowerCase().trim() !== securityAnswer.toLowerCase().trim()) {
-        return res.status(400).json({ error: "Incorrect answer to security question." });
+      if (!existing.firebaseUid || !existing.phoneVerified || !existing.phone) {
+        return res.status(400).json({
+          code: "TARGET_NOT_VERIFIED",
+          error: "Target account must complete Firebase sign-in and mobile OTP verification before being promoted. You can send an Admin Invitation instead."
+        });
       }
-      
-      const salt = bcrypt.genSaltSync(12);
-      const hash = bcrypt.hashSync(newPassword, salt);
-      await dbClient.resetUserPassword(email, hash);
-      
-      // Async send password update alert via Brevo
-      EmailService.sendPasswordResetEmail(user.email, user.name).catch((err) => {
-        console.error("[EMAIL ERROR] Failed to send Password Reset alert to " + user.email + ":", err.message || err);
+
+      const updated = await dbClient.updateUser(existing.id, {
+        role: targetRole,
+        accountStatus: "active"
       });
 
-      res.json({ message: "Password has been successfully recovered and updated." });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: "Internal error resetting password." });
+      logAdminSecurityEvent("ADMIN_PROMOTED", req.user.id, {
+        targetUserId: existing.id,
+        email,
+        previousRole: existing.role,
+        newRole: targetRole
+      });
+
+      res.json({
+        message: `${existing.name} has been granted ${targetRole} privileges.`,
+        admin: sanitizeUserForClient(updated)
+      });
+    } catch (err) {
+      console.error("[SUPERADMIN PROMOTE] Error:", err);
+      res.status(500).json({ error: "Failed to promote user account." });
+    }
+  });
+
+  // Superadmin-only: Create a time-limited, single-use admin invitation bound to email + phone
+  app.post("/api/superadmin/invitations", authenticateSuperadmin, async (req: any, res) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
+    const phone = normalizePhoneE164(req.body?.phone);
+    const role = req.body?.role === "superadmin" ? "superadmin" : "admin";
+    const expiresInHoursRaw = Number(req.body?.expiresInHours ?? 48);
+    const expiresInHours = Number.isFinite(expiresInHoursRaw)
+      ? Math.max(1, Math.min(168, Math.floor(expiresInHoursRaw)))
+      : 48;
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: "Please enter a valid invitation email address." });
+    }
+    if (!phone) {
+      return res.status(400).json({ error: "Please enter a valid mobile number (e.g., 10-digit Indian mobile)." });
+    }
+
+    try {
+      const rawToken = crypto.randomBytes(32).toString("hex");
+      const tokenHash = hashInvitationToken(rawToken);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + expiresInHours * 60 * 60 * 1000).toISOString();
+
+      const invitation = await dbClient.createAdminInvitation({
+        id: "inv_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
+        email,
+        phone,
+        role,
+        tokenHash,
+        invitedBy: req.user.id,
+        invitedByEmail: req.user.email,
+        status: "pending",
+        createdAt: now.toISOString(),
+        expiresAt
+      });
+
+      const baseUrl = (process.env.APP_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+      const inviteLink = `${baseUrl}/admin/login?invite=${encodeURIComponent(rawToken)}`;
+
+      logAdminSecurityEvent("INVITATION_CREATED", req.user.id, {
+        invitationId: invitation.id,
+        email,
+        role,
+        expiresAt
+      });
+
+      res.status(201).json({
+        message: `Admin invitation created for ${email}. Share the one-time link securely (valid for ${expiresInHours} hours).`,
+        invitation,
+        inviteLink,
+        inviteToken: rawToken
+      });
+    } catch (err) {
+      console.error("[SUPERADMIN INVITE] Error:", err);
+      res.status(500).json({ error: "Failed to create admin invitation." });
+    }
+  });
+
+  // Superadmin-only: Revoke a pending admin invitation
+  app.delete("/api/superadmin/invitations/:id", authenticateSuperadmin, async (req: any, res) => {
+    try {
+      const revoked = await dbClient.revokeAdminInvitation(req.params.id, req.user.id);
+      if (!revoked) {
+        return res.status(404).json({ error: "Pending invitation not found." });
+      }
+      logAdminSecurityEvent("INVITATION_REVOKED", req.user.id, { invitationId: revoked.id, email: revoked.email });
+      res.json({ message: "Invitation revoked.", invitation: revoked });
+    } catch (err) {
+      console.error("[SUPERADMIN REVOKE INVITE] Error:", err);
+      res.status(500).json({ error: "Failed to revoke invitation." });
+    }
+  });
+
+  // Superadmin-only: Update an admin account's role (protects against self-demotion and removing last superadmin)
+  app.put("/api/superadmin/admins/:id/role", authenticateSuperadmin, async (req: any, res) => {
+    const targetId = req.params.id;
+    const requestedRole = req.body?.role;
+    if (!["customer", "admin", "superadmin"].includes(requestedRole)) {
+      return res.status(400).json({ error: "Invalid role value. Must be customer, admin, or superadmin." });
+    }
+
+    try {
+      const target = await dbClient.getUserById(targetId);
+      if (!target) {
+        return res.status(404).json({ error: "User account not found." });
+      }
+      if (target.id === req.user.id && requestedRole !== "superadmin") {
+        return res.status(400).json({ error: "You cannot remove your own superadmin privileges." });
+      }
+      if (target.role === "superadmin" && requestedRole !== "superadmin") {
+        const superadminCount = await dbClient.countActiveSuperadmins();
+        if (superadminCount <= 1) {
+          return res.status(400).json({ error: "Cannot demote the last active superadmin account." });
+        }
+      }
+
+      const updated = await dbClient.updateUser(target.id, { role: requestedRole });
+      if (target.firebaseUid && requestedRole === "customer") {
+        revokeFirebaseUserTokens(target.firebaseUid).catch(() => {});
+      }
+
+      logAdminSecurityEvent("ADMIN_ROLE_CHANGED", req.user.id, {
+        targetUserId: target.id,
+        previousRole: target.role,
+        newRole: requestedRole
+      });
+
+      res.json({
+        message: `Role updated to ${requestedRole}.`,
+        admin: sanitizeUserForClient(updated)
+      });
+    } catch (err) {
+      console.error("[SUPERADMIN ROLE UPDATE] Error:", err);
+      res.status(500).json({ error: "Failed to update account role." });
+    }
+  });
+
+  // Superadmin-only: Suspend or reactivate an admin account
+  app.put("/api/superadmin/admins/:id/status", authenticateSuperadmin, async (req: any, res) => {
+    const targetId = req.params.id;
+    const requestedStatus = req.body?.status;
+    if (!["active", "suspended"].includes(requestedStatus)) {
+      return res.status(400).json({ error: "Status must be 'active' or 'suspended'." });
+    }
+
+    try {
+      const target = await dbClient.getUserById(targetId);
+      if (!target) {
+        return res.status(404).json({ error: "User account not found." });
+      }
+      if (!isAdminRole(target.role)) {
+        return res.status(400).json({ error: "Target account is not an administrator." });
+      }
+      if (target.id === req.user.id && requestedStatus === "suspended") {
+        return res.status(400).json({ error: "You cannot suspend your own superadmin account." });
+      }
+      if (target.role === "superadmin" && requestedStatus === "suspended") {
+        const superadminCount = await dbClient.countActiveSuperadmins();
+        if (superadminCount <= 1) {
+          return res.status(400).json({ error: "Cannot suspend the last active superadmin account." });
+        }
+      }
+
+      const updated = await dbClient.updateUser(target.id, { accountStatus: requestedStatus });
+      if (requestedStatus === "suspended" && target.firebaseUid) {
+        revokeFirebaseUserTokens(target.firebaseUid).catch(() => {});
+      }
+
+      logAdminSecurityEvent("ADMIN_STATUS_CHANGED", req.user.id, {
+        targetUserId: target.id,
+        previousStatus: target.accountStatus,
+        newStatus: requestedStatus
+      });
+
+      res.json({
+        message: `Account status updated to ${requestedStatus}.`,
+        admin: sanitizeUserForClient(updated)
+      });
+    } catch (err) {
+      console.error("[SUPERADMIN STATUS UPDATE] Error:", err);
+      res.status(500).json({ error: "Failed to update account status." });
     }
   });
 
@@ -1145,14 +1950,15 @@ async function startServer() {
 
   // --- ORDERS ---
 
-  // Order Placement (with authoritative pricing & JANUZEN Rewards calculation/ledger writes)
-  app.post("/api/orders", authenticateToken, async (req: any, res) => {
+  // Order Placement (requires verified phone + authoritative pricing + per-phone atomic offer check + JANUZEN Rewards ledger)
+  app.post("/api/orders", authenticateCustomer, async (req: any, res) => {
     const { items, shippingAddress, paymentMethod, couponCode, redeemPoints } = req.body;
 
     if (!items || !Array.isArray(items) || !items.length || !shippingAddress) {
       return res.status(400).json({ error: "Empty shopping basket or shipping forms missing." });
     }
 
+    let claimedOfferKey: string | null = null;
     try {
       const orderItems: any[] = [];
       const rewardInputItems: Array<{ product: Product; quantity: number; selectedOptionName?: string }> = [];
@@ -1205,12 +2011,44 @@ async function startServer() {
 
       const subtotal = Math.round(subtotalPaise) / 100;
 
-      // Compute Coupon discount strictly from DB
+      // Compute Coupon discount strictly from DB + enforce per-verified-phone redemption atomically
       let discount = 0;
+      const verifiedPhone = normalizePhoneE164(req.user.phone);
       if (couponCode && typeof couponCode === "string") {
         const coupons = await dbClient.getCoupons();
         const matched = coupons.find((c) => c.code.toUpperCase() === couponCode.trim().toUpperCase() && c.isActive);
         if (matched && subtotal >= matched.minBasketValue) {
+          if (isFirstOrderOrOnePerPhoneCoupon(matched)) {
+            if (!verifiedPhone) {
+              return res.status(403).json({
+                code: "PHONE_VERIFICATION_REQUIRED",
+                error: "Please verify your mobile number to redeem welcome or first-order offers."
+              });
+            }
+            const existingOrders = await dbClient.getOrders(req.user.id);
+            const hasPriorOrder = existingOrders.some(
+              (o) => !["cancelled", "returned"].includes(String(o.status || "").toLowerCase())
+            );
+            if (matched.firstOrderOnly !== false && matched.code.toUpperCase().startsWith("FIRST") && hasPriorOrder) {
+              return res.status(409).json({
+                error: `Coupon ${matched.code} is valid on your first order only.`
+              });
+            }
+            const offerKey = `coupon:${matched.code.toUpperCase()}`;
+            const claim = await dbClient.claimOfferRedemptionAtomic({
+              offerKey,
+              phone: verifiedPhone,
+              userId: req.user.id,
+              metadata: { couponCode: matched.code.toUpperCase() }
+            });
+            if (!claim.claimed) {
+              return res.status(409).json({
+                error: `Coupon ${matched.code} has already been redeemed with your verified mobile number.`
+              });
+            }
+            claimedOfferKey = offerKey;
+          }
+
           if (matched.discountType === "percentage") {
             discount = Math.round((subtotal * (matched.discountValue / 100)) * 100) / 100;
           } else {
@@ -1317,6 +2155,9 @@ async function startServer() {
       }
 
       await dbClient.createOrder(newOrder);
+      if (claimedOfferKey && verifiedPhone) {
+        dbClient.updateUser(req.user.id, { welcomeOfferRedeemedAt: new Date().toISOString() }).catch(() => {});
+      }
 
       // Credit immutable earned reward points with full calculation snapshot
       if (rewardsSummary.totalEarnedPoints > 0) {
@@ -1376,6 +2217,9 @@ async function startServer() {
         },
       });
     } catch (e: any) {
+      if (claimedOfferKey && req.user?.phone) {
+        await dbClient.releaseOfferRedemption(claimedOfferKey, req.user.phone).catch(() => {});
+      }
       console.error(e);
       res.status(e?.message?.includes("Insufficient loyalty") ? 400 : 500).json({
         error: e?.message || "Internal server error during order checkout.",
@@ -1396,7 +2240,12 @@ async function startServer() {
 
       let decodedUser: any = null;
       try {
-        decodedUser = jwt.verify(token, JWT_SECRET);
+        const fbDecoded = await verifyFirebaseIdToken(token);
+        const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+        if (!dbUser || dbUser.accountStatus === "suspended") {
+          return res.status(403).json({ error: "Access denied." });
+        }
+        decodedUser = dbUser;
       } catch (err) {
         return res.status(403).json({ error: "Access token is invalid or expired" });
       }
@@ -1409,8 +2258,8 @@ async function startServer() {
         return res.status(404).json({ error: "Order not found" });
       }
 
-      // Check ownership or if the user is an admin
-      if (order.userId !== decodedUser.id && decodedUser.role !== "admin") {
+      // Check ownership or if the user is an admin/superadmin
+      if (order.userId !== decodedUser.id && !isAdminRole(decodedUser.role)) {
         return res.status(403).json({ error: "You are not authorized to download this invoice." });
       }
 
@@ -1427,7 +2276,7 @@ async function startServer() {
   });
 
   // View Customer's own orders
-  app.get("/api/orders", authenticateToken, async (req: any, res) => {
+  app.get("/api/orders", authenticateCustomer, async (req: any, res) => {
     try {
       const results = await dbClient.getOrders(req.user.id);
       res.json(results);
@@ -1579,7 +2428,7 @@ async function startServer() {
   // --- JANUZEN REWARDS API ENDPOINTS ---
 
   // Authenticated customer balance & immutable transaction history
-  app.get("/api/rewards/me", authenticateToken, (req: any, res) => {
+  app.get("/api/rewards/me", authenticateCustomer, (req: any, res) => {
     const config = sanitizeRewardsConfig(systemSettings.rewardsConfig);
     const summary = getUserRewardSummary(req.user.id, config.pointValueInr);
     res.json({
@@ -1609,13 +2458,14 @@ async function startServer() {
         return res.status(400).json({ error: "Cart items are required for rewards calculation." });
       }
 
-      // Check optional bearer token for personalized balance/redemption bounds
+      // Check optional Firebase Bearer token for personalized balance/redemption bounds
       let availableUserPoints = 0;
       const authHeader = req.headers["authorization"];
       if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
         try {
-          const decoded: any = jwt.verify(authHeader.split(" ")[1], JWT_SECRET);
-          if (decoded?.id) availableUserPoints = getUserRewardBalance(decoded.id);
+          const fbDecoded = await verifyFirebaseIdToken(authHeader.slice(7).trim(), false);
+          const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+          if (dbUser?.id) availableUserPoints = getUserRewardBalance(dbUser.id);
         } catch {
           // Ignore invalid optional auth header for public estimate
         }
@@ -1783,7 +2633,7 @@ async function startServer() {
   });
 
   // Client request cancel order (automatically reverses earned & refunds redeemed points)
-  app.put("/api/orders/:id/cancel", authenticateToken, async (req: any, res) => {
+  app.put("/api/orders/:id/cancel", authenticateCustomer, async (req: any, res) => {
     try {
       const orders = await dbClient.getOrders(req.user.id);
       const find = orders.find(o => o.id === req.params.id);
@@ -2124,7 +2974,7 @@ async function startServer() {
   }
 
   // POST /api/razorpay/create-order
-  app.post("/api/razorpay/create-order", authenticateToken, async (req: any, res) => {
+  app.post("/api/razorpay/create-order", authenticateCustomer, async (req: any, res) => {
     const { amount, currency = "INR", items, shippingAddress, paymentMethod, couponCode } = req.body;
     if (!amount || !items || items.length === 0 || !shippingAddress) {
       return res.status(400).json({ error: "Amount, items, and shipping address are required." });
@@ -2192,7 +3042,7 @@ async function startServer() {
   });
 
   // POST /api/razorpay/verify-payment
-  app.post("/api/razorpay/verify-payment", authenticateToken, async (req: any, res) => {
+  app.post("/api/razorpay/verify-payment", authenticateCustomer, async (req: any, res) => {
     const {
       razorpay_order_id,
       razorpay_payment_id,
@@ -2304,7 +3154,7 @@ async function startServer() {
   });
 
   // POST /api/razorpay/record-failure
-  app.post("/api/razorpay/record-failure", authenticateToken, async (req: any, res) => {
+  app.post("/api/razorpay/record-failure", authenticateCustomer, async (req: any, res) => {
     const { paymentRecordId, failureReason = "Payment cancelled or failed at gateway", debitedButUnconfirmed = false } = req.body;
     if (!paymentRecordId) {
       return res.status(400).json({ error: "Payment record ID is required." });
@@ -2349,7 +3199,7 @@ async function startServer() {
   });
 
   // POST /api/razorpay/retry
-  app.post("/api/razorpay/retry", authenticateToken, async (req: any, res) => {
+  app.post("/api/razorpay/retry", authenticateCustomer, async (req: any, res) => {
     const { paymentRecordId } = req.body;
     if (!paymentRecordId) {
       return res.status(400).json({ error: "Payment record ID required." });
@@ -2403,7 +3253,7 @@ async function startServer() {
   });
 
   // GET /api/razorpay/status/:paymentRecordId
-  app.get("/api/razorpay/status/:paymentRecordId", authenticateToken, async (req: any, res) => {
+  app.get("/api/razorpay/status/:paymentRecordId", authenticateCustomer, async (req: any, res) => {
     try {
       const record = await dbClient.getPaymentRecordById(req.params.paymentRecordId);
       if (!record) {
@@ -2473,7 +3323,7 @@ async function startServer() {
   });
 
   // POST /api/razorpay/refund
-  app.post("/api/razorpay/refund", authenticateToken, async (req: any, res) => {
+  app.post("/api/razorpay/refund", authenticateCustomer, async (req: any, res) => {
     const { paymentRecordId, reason = "Customer request / order cancellation" } = req.body;
     try {
       const record = await dbClient.getPaymentRecordById(paymentRecordId);
@@ -2633,11 +3483,11 @@ async function startServer() {
     }
   });
 
-  // Admin view all registered users list
+  // Admin view all registered users list (sanitized — never exposes hashes or security fields)
   app.get("/api/admin/users", authenticateAdmin, async (req, res) => {
     try {
       const users = await dbClient.getUsers();
-      res.json(users);
+      res.json(users.map((u) => sanitizeUserForClient(u)));
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Internal server error listing users." });
@@ -2656,8 +3506,8 @@ async function startServer() {
       if (!targetUser) {
         return res.status(404).json({ error: "User profile not found." });
       }
-      if (targetUser.role === "admin") {
-        return res.status(403).json({ error: "Cannot delete an administrator account." });
+      if (isAdminRole(targetUser.role)) {
+        return res.status(403).json({ error: "Cannot delete an administrator or superadmin account." });
       }
 
       const success = await dbClient.deleteUserWithData(id);
@@ -2671,64 +3521,9 @@ async function startServer() {
     }
   });
 
-  // OTP Verification In-Memory Cache (for Unified Notification Center OTPs)
-  const otpCache = new Map<string, { otp: string; expiresAt: number; purpose: string }>();
-
-  // 1. Send OTP via Unified Notification Center (Registration, Login, Password Reset)
-  app.post("/api/auth/otp/send", async (req, res) => {
-    const { email, name, phone, purpose = "otp_login" } = req.body;
-    if (!email) return res.status(400).json({ error: "Email is required to dispatch OTP." });
-
-    try {
-      const otpCode = String(Math.floor(100000 + Math.random() * 900000));
-      const cacheKey = `${email.toLowerCase()}_${purpose}`;
-      otpCache.set(cacheKey, { otp: otpCode, expiresAt: Date.now() + 10 * 60 * 1000, purpose });
-
-      await sendUnifiedNotification(
-        {
-          userId: "all",
-          userEmail: email,
-          userName: name || email.split("@")[0],
-          userPhone: phone,
-          type: purpose as any,
-          title: "Your JANUZEN Security Verification Code",
-          message: `Your 6-digit verification OTP is [${otpCode}]. Valid for 10 minutes. Do not share this code with anyone.`,
-          channels: ["website", "push"],
-          metadata: { otp: otpCode }
-        },
-        dbClient,
-        sendRealtimeNotification,
-        sendWebPushNotificationToUser
-      );
-
-      res.json({ success: true, message: "OTP sent successfully via Unified Notification Center!", simulatedOtp: !process.env.EMAIL_PASS ? otpCode : undefined });
-    } catch (e: any) {
-      console.error("Error dispatching OTP:", e);
-      res.status(500).json({ error: "Failed to dispatch OTP notification." });
-    }
-  });
-
-  // 2. Verify OTP endpoint
-  app.post("/api/auth/otp/verify", async (req, res) => {
-    const { email, otp, purpose = "otp_login" } = req.body;
-    if (!email || !otp) return res.status(400).json({ error: "Email and OTP code are required." });
-
-    const cacheKey = `${email.toLowerCase()}_${purpose}`;
-    const cached = otpCache.get(cacheKey);
-    if (!cached) {
-      return res.status(400).json({ error: "No pending OTP found or OTP expired. Please request a new code." });
-    }
-    if (Date.now() > cached.expiresAt) {
-      otpCache.delete(cacheKey);
-      return res.status(400).json({ error: "OTP has expired. Please request a new code." });
-    }
-    if (String(cached.otp).trim() !== String(otp).trim()) {
-      return res.status(400).json({ error: "Invalid OTP code entered." });
-    }
-
-    otpCache.delete(cacheKey);
-    res.json({ success: true, message: "OTP verified successfully!" });
-  });
+  // Custom email/simulated OTP routes retired — Firebase Phone Auth handles SMS OTP securely.
+  app.post("/api/auth/otp/send", retiredLegacyAuthHandler);
+  app.post("/api/auth/otp/verify", retiredLegacyAuthHandler);
 
   // Fetch notifications for the authenticated user
   app.get("/api/notifications", authenticateToken, async (req: any, res) => {
@@ -2756,7 +3551,7 @@ async function startServer() {
   });
 
   // Real-time notifications stream (SSE)
-  app.get("/api/updates/stream", (req, res) => {
+  app.get("/api/updates/stream", async (req, res) => {
     const token = req.query.token as string;
     if (!token) {
       return res.status(401).json({ error: "Unauthorized: Missing token" });
@@ -2764,7 +3559,12 @@ async function startServer() {
 
     let decodedUser: any;
     try {
-      decodedUser = jwt.verify(token, JWT_SECRET);
+      const fbDecoded = await verifyFirebaseIdToken(token, false);
+      const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+      if (!dbUser || dbUser.accountStatus === "suspended") {
+        return res.status(401).json({ error: "Unauthorized: Account not active" });
+      }
+      decodedUser = dbUser;
     } catch (err) {
       return res.status(401).json({ error: "Unauthorized: Invalid token" });
     }
@@ -2799,7 +3599,7 @@ async function startServer() {
 
 
   // Fetch Wishlist for active authenticated customer
-  app.get("/api/wishlist", authenticateToken, async (req: any, res) => {
+  app.get("/api/wishlist", authenticateCustomer, async (req: any, res) => {
     try {
       const list = await dbClient.getWishlist(req.user.id);
       res.json({ wishlist: list });
@@ -2810,7 +3610,7 @@ async function startServer() {
   });
 
   // Toggle Wishlist item status (add/remove)
-  app.post("/api/wishlist/toggle", authenticateToken, async (req: any, res) => {
+  app.post("/api/wishlist/toggle", authenticateCustomer, async (req: any, res) => {
     const { productId, productType } = req.body;
     if (!productId || !productType) {
       return res.status(400).json({ error: "Missing product identifiers for wishlist modification." });
@@ -2866,7 +3666,7 @@ async function startServer() {
   });
 
   // Submit a review for a product
-  app.post("/api/products/:productId/reviews", authenticateToken, async (req: any, res) => {
+  app.post("/api/products/:productId/reviews", authenticateCustomer, async (req: any, res) => {
     const { rating, comment } = req.body;
     const { productId } = req.params;
     if (!rating || !comment) {
@@ -2998,7 +3798,7 @@ async function startServer() {
     }
   });
 
-  app.post("/api/public/coupons/validate", async (req, res) => {
+  app.post("/api/public/coupons/validate", async (req: any, res) => {
     const { code, basketValue } = req.body;
     if (!code) {
       return res.status(400).json({ error: "Coupon code is required for validation." });
@@ -3009,6 +3809,30 @@ async function startServer() {
       if (!match) {
         return res.status(404).json({ valid: false, message: "Invalid or inactive coupon code." });
       }
+
+      // Per-verified-phone check for welcome/first-order coupons when user is signed in
+      if (isFirstOrderOrOnePerPhoneCoupon(match)) {
+        const authHeader = req.headers["authorization"];
+        if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+          try {
+            const fbDecoded = await verifyFirebaseIdToken(authHeader.slice(7).trim(), false);
+            const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+            const phoneNorm = normalizePhoneE164(dbUser?.phone);
+            if (phoneNorm) {
+              const alreadyUsed = await dbClient.hasOfferRedemption(`coupon:${match.code.toUpperCase()}`, phoneNorm);
+              if (alreadyUsed) {
+                return res.status(409).json({
+                  valid: false,
+                  message: `Coupon ${match.code} has already been redeemed with your verified mobile number.`
+                });
+              }
+            }
+          } catch {
+            // Optional auth check; strictly enforced on POST /api/orders
+          }
+        }
+      }
+
       const val = parseFloat(basketValue || "0");
       if (val < match.minBasketValue) {
         return res.status(400).json({

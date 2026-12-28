@@ -4,7 +4,7 @@ import {
   Truck, Phone, ShieldCheck, MapPin, Loader2, RefreshCw, CheckCircle2, Navigation, User,
   ShieldAlert, LogIn, ArrowLeft, Bike, Compass
 } from "lucide-react";
-import { Order } from "../types";
+import { Order, isAdminRole } from "../types";
 import { io } from "socket.io-client";
 import { isRateLimited, markRateLimited, SAFE_SOCKET_OPTIONS } from "../lib/apiCache";
 
@@ -14,7 +14,7 @@ interface DeliveryHubViewProps {
 }
 
 export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHubViewProps) {
-  if (!currentUser || currentUser.role !== "admin") {
+  if (!currentUser || !isAdminRole(currentUser.role)) {
     return (
       <div className="max-w-md mx-auto my-16 bg-white border border-gray-150 p-8 rounded-xl text-center space-y-5 shadow-sm">
         <div className="mx-auto w-12 h-12 bg-rose-50 rounded-full flex items-center justify-center">
@@ -35,7 +35,7 @@ export default function DeliveryHubView({ currentUser, onNavigate }: DeliveryHub
           )}
           {onNavigate && !currentUser && (
             <button
-              onClick={() => onNavigate("login", { redirectAfter: "delivery" })}
+              onClick={() => onNavigate("admin-login")}
               className="flex items-center justify-center gap-2 bg-[#245B7A] hover:bg-[#1D4C66] text-white px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all cursor-pointer"
             >
               <LogIn className="h-4 w-4" /> Portal Access

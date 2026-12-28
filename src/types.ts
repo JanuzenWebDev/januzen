@@ -1,13 +1,50 @@
+export type AccountStatus = "active" | "pending_phone_verification" | "suspended";
+export type UserRole = "customer" | "admin" | "superadmin";
+
+export function isAdminRole(role?: string | null): boolean {
+  return role === "admin" || role === "superadmin";
+}
+
+export function isSuperadminRole(role?: string | null): boolean {
+  return role === "superadmin";
+}
+
 export interface User {
   id: string;
+  firebaseUid?: string;
   name: string;
   email: string;
+  emailVerified?: boolean;
   phone?: string;
-  role: 'customer' | 'admin';
+  phoneVerified?: boolean;
+  role: UserRole;
+  accountStatus?: AccountStatus;
+  authProviders?: string[];
+  legacyAccount?: boolean;
+  signupBonusAwardedAt?: string;
+  welcomeOfferRedeemedAt?: string;
   address?: string;
   image?: string;
   securityQuestion?: string;
   securityAnswer?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AdminInvitation {
+  id: string;
+  email: string;
+  phone: string;
+  role: "admin" | "superadmin";
+  invitedBy: string;
+  invitedByEmail?: string;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  expiresAt: string;
+  createdAt: string;
+  acceptedAt?: string;
+  acceptedByUserId?: string;
+  revokedAt?: string;
+  revokedBy?: string;
 }
 
 export interface ProductOption {
@@ -267,6 +304,18 @@ export interface Coupon {
   discountValue: number;
   minBasketValue: number;
   isActive: boolean;
+  firstOrderOnly?: boolean;
+  onePerPhone?: boolean;
+}
+
+export interface OfferRedemption {
+  id: string;
+  offerKey: string;
+  phoneNormalized: string;
+  userId: string;
+  orderId?: string;
+  createdAt: string;
+  metadata?: Record<string, any>;
 }
 
 export interface Review {

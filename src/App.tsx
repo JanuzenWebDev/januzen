@@ -10,6 +10,8 @@ import { subscribeToPush, checkAndRefreshSubscription, verifyAndRefreshSubscript
 import { setupServiceWorkerVersionControl } from "./lib/versioning";
 import { cachedFetchJson, isRateLimited, markRateLimited } from "./lib/apiCache";
 import { ScrollTrigger } from "./lib/animations";
+import { useAuth } from "./contexts/AuthContext";
+import { getFirebaseIdToken } from "./lib/firebase";
 
 import HomeView from "./components/HomeView";
 import ShopView from "./components/ShopView";
@@ -19,6 +21,7 @@ import CheckoutView from "./components/CheckoutView";
 import AboutView from "./components/AboutView";
 import ContactView from "./components/ContactView";
 import LoginView from "./components/LoginView";
+import AdminLoginView from "./components/AdminLoginView";
 import AdminDashboardView from "./components/AdminDashboardView";
 import OrdersHistoryView from "./components/OrdersHistoryView";
 import ProfileView from "./components/ProfileView";
@@ -76,7 +79,7 @@ const syncServiceWorkerToken = (token: string | null) => {
 };
 
 interface NavState {
-  page: "home" | "stationery" | "levra" | "product-detail" | "cart" | "checkout" | "about" | "contact" | "login" | "admin" | "orders" | "profile" | "delivery" | "error" | string;
+  page: "home" | "stationery" | "levra" | "product-detail" | "cart" | "checkout" | "about" | "contact" | "login" | "admin-login" | "admin" | "orders" | "profile" | "delivery" | "error" | string;
   params: Record<string, any>;
 }
 
@@ -90,8 +93,26 @@ export default function App() {
 
 function AppShell() {
   const { config: seasonal } = useSeasonal();
-  const [nav, setNav] = React.useState<NavState>({ page: "home", params: {} });
-  const [currentUser, setCurrentUser] = React.useState<User | null>(null);
+  const { user: currentUser, setUser: setCurrentUser, authReady, logout: firebaseLogout } = useAuth();
+  const [nav, setNav] = React.useState<NavState>(() => {
+    if (typeof window !== "undefined") {
+      const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
+      const params = new URLSearchParams(window.location.search);
+      if (pathname === "/admin/login") {
+        const invite = params.get("invite") || "";
+        return { page: "admin-login", params: invite ? { invite } : {} };
+      }
+      if (pathname === "/admin") {
+        return { page: "admin", params: {} };
+      }
+      const pageParam = params.get("page");
+      const orderIdParam = params.get("orderId");
+      if (pageParam === "invoice" && orderIdParam) {
+        return { page: "invoice", params: { orderId: orderIdParam } };
+      }
+    }
+    return { page: "home", params: {} };
+  });
   const [cart, setCart] = React.useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem("januzen_cart");
@@ -171,23 +192,25 @@ function AppShell() {
   const currentUserId = currentUser?.id || null;
   // Sync Wishlist Product IDs on Auth State shift (keyed by user ID, not object reference)
   React.useEffect(() => {
+    let active = true;
     if (currentUserId) {
-      const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-      if (savedToken) {
+      getFirebaseIdToken().then(token => {
+        if (!token || !active) return;
         fetch("/api/wishlist", {
-          headers: { Authorization: `Bearer ${savedToken}` }
+          headers: { Authorization: `Bearer ${token}` }
         })
           .then(res => (res.ok ? res.json() : null))
           .then(data => {
-            if (data && data.wishlist) {
+            if (active && data && data.wishlist) {
               setWishlistProductIds(data.wishlist.map((w: any) => w.productId));
             }
           })
           .catch(err => console.error("Error loading user wishlist:", err));
-      }
+      });
     } else {
       setWishlistProductIds([]);
     }
+    return () => { active = false; };
   }, [currentUserId]);
 
   const handleToggleWishlist = async (productId: string, productType: "stationery" | "levra") => {
@@ -196,7 +219,7 @@ function AppShell() {
       setNav({ page: "login", params: { redirectAfter: nav.page, redirectParams: nav.params } });
       return;
     }
-    const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const savedToken = await getFirebaseIdToken();
     if (!savedToken) return;
 
     try {
@@ -263,23 +286,9 @@ function AppShell() {
 
     async function verifySession() {
       incrementProgressTo(25);
-      const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+      const savedToken = await getFirebaseIdToken();
       if (savedToken) {
         syncServiceWorkerToken(savedToken);
-        try {
-          const data = await cachedFetchJson<{ user?: User }>("/api/auth/profile", {
-            ttlMs: 60_000,
-            headers: { Authorization: `Bearer ${savedToken}` }
-          });
-          if (data?.user) {
-            setCurrentUser(data.user);
-          } else {
-            localStorage.removeItem("januzen_token");
-            localStorage.removeItem("januzen_user");
-          }
-        } catch (err) {
-          console.error("Session verification failed:", err);
-        }
       }
       incrementProgressTo(45);
       itemResolved();
@@ -299,18 +308,31 @@ function AppShell() {
       itemResolved();
     }
 
-    verifySession();
-    loadFeatured();
-  }, []);
-
-  // Direct invoice URL parameter parsing (QR Codes)
-  React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const pageParam = params.get("page");
-    const orderIdParam = params.get("orderId");
-    if (pageParam === "invoice" && orderIdParam) {
-      setNav({ page: "invoice", params: { orderId: orderIdParam } });
+    if (authReady) {
+      verifySession();
     }
+    loadFeatured();
+  }, [authReady]);
+
+  // Direct invoice URL parameter parsing (QR Codes) + /admin/login & /admin path routing
+  React.useEffect(() => {
+    const applyLocation = () => {
+      const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
+      const params = new URLSearchParams(window.location.search);
+      const pageParam = params.get("page");
+      const orderIdParam = params.get("orderId");
+      if (pathname === "/admin/login") {
+        const invite = params.get("invite") || "";
+        setNav({ page: "admin-login", params: invite ? { invite } : {} });
+      } else if (pathname === "/admin") {
+        setNav({ page: "admin", params: {} });
+      } else if (pageParam === "invoice" && orderIdParam) {
+        setNav({ page: "invoice", params: { orderId: orderIdParam } });
+      }
+    };
+    applyLocation();
+    window.addEventListener("popstate", applyLocation);
+    return () => window.removeEventListener("popstate", applyLocation);
   }, []);
 
   // Service Worker messages
@@ -331,6 +353,8 @@ function AppShell() {
           setNav({ page: "profile", params: { tab: "support" } });
         } else if (path.startsWith("/profile")) {
           setNav({ page: "profile", params: {} });
+        } else if (path.startsWith("/admin/login")) {
+          setNav({ page: "admin-login", params: {} });
         } else if (path.startsWith("/admin") || path.includes("admin")) {
           setNav({ page: "admin", params: {} });
         } else if (path.startsWith("/delivery")) {
@@ -367,7 +391,7 @@ function AppShell() {
     lastNavSyncRef.current = now;
 
     async function syncData() {
-      const savedToken = localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+      const savedToken = await getFirebaseIdToken();
       if (savedToken) {
         try {
           const res = await fetch("/api/auth/profile", {
@@ -453,6 +477,9 @@ function AppShell() {
         titleStr = "Sign In | Januzen LLP";
         descContent = "Sign in to manage your orders, saved wishlist, and delivery addresses.";
         break;
+      case "admin-login":
+        titleStr = "Admin Sign In | Januzen LLP";
+        break;
       case "admin":
         titleStr = "Admin Dashboard | Januzen LLP";
         break;
@@ -477,6 +504,16 @@ function AppShell() {
   const handleNavigate = (pageName: string, params: Record<string, any> = {}) => {
     setPageLoading(true);
     setNav({ page: pageName as any, params });
+    if (typeof window !== "undefined") {
+      if (pageName === "admin-login") {
+        const inviteQs = params?.invite ? `?invite=${encodeURIComponent(params.invite)}` : "";
+        window.history.pushState({}, "", `/admin/login${inviteQs}`);
+      } else if (pageName === "admin") {
+        window.history.pushState({}, "", "/admin");
+      } else if (window.location.pathname === "/admin/login" || window.location.pathname === "/admin") {
+        window.history.pushState({}, "", "/");
+      }
+    }
     window.scrollTo({ top: 0, behavior: "smooth" });
     setTimeout(() => {
       setPageLoading(false);
@@ -618,15 +655,18 @@ function AppShell() {
   const handleLoginSuccess = (user: User, token: string) => {
     setCurrentUser(user);
     syncServiceWorkerToken(token);
-    showToastMsg(`Welcome back, ${user.name}!`, "success");
+    showToastMsg(`Welcome, ${user.name}!`, "success");
+    const redirectAfter = nav.params?.redirectAfter;
+    const redirectParams = nav.params?.redirectParams || {};
+    if (typeof redirectAfter === "string" && redirectAfter && redirectAfter !== "login" && redirectAfter !== "admin-login") {
+      handleNavigate(redirectAfter, redirectParams);
+    } else {
+      handleNavigate("profile");
+    }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("januzen_token");
-    localStorage.removeItem("januzen_user");
-    sessionStorage.removeItem("januzen_token");
-    sessionStorage.removeItem("januzen_user");
-    setCurrentUser(null);
+  const handleLogout = async () => {
+    await firebaseLogout();
     syncServiceWorkerToken(null);
     showToastMsg("Signed out successfully.", "info");
     handleNavigate("home");
@@ -656,7 +696,7 @@ function AppShell() {
         enabled={
           seasonal.christmasMode &&
           seasonal.peekingSantaEnabled &&
-          !["admin", "checkout", "live-tracking", "invoice"].includes(nav.page)
+          !["admin", "admin-login", "checkout", "live-tracking", "invoice"].includes(nav.page)
         }
         offers={seasonal.santaOffers}
         onNavigate={handleNavigate}
@@ -751,7 +791,7 @@ function AppShell() {
         <Suspense
           fallback={<GlobalLoader fullScreen={false} message="Loading…" />}
         >
-          {!["home", "stationery", "levra", "product-detail", "cart", "checkout", "about", "contact", "login", "admin", "profile", "orders", "delivery", "invoice", "live-tracking"].includes(nav.page) && (
+          {!["home", "stationery", "levra", "product-detail", "cart", "checkout", "about", "contact", "login", "admin-login", "admin", "profile", "orders", "delivery", "invoice", "live-tracking"].includes(nav.page) && (
             <Error404View
               onNavigate={handleNavigate}
               searchedTerm={(nav.params && nav.params.query) || ""}
@@ -825,6 +865,19 @@ function AppShell() {
           {nav.page === "login" && (
             <LoginView
               onLoginSuccess={handleLoginSuccess}
+              onNavigate={handleNavigate}
+              navigationParams={nav.params}
+            />
+          )}
+
+          {nav.page === "admin-login" && (
+            <AdminLoginView
+              onAdminAuthenticated={(adminUser, adminToken) => {
+                setCurrentUser(adminUser);
+                syncServiceWorkerToken(adminToken);
+                showToastMsg(`Admin access verified for ${adminUser.name}.`, "success");
+                handleNavigate("admin");
+              }}
               onNavigate={handleNavigate}
               navigationParams={nav.params}
             />

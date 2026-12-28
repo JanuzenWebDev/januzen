@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowLeft, Download, Printer, CheckCircle, Clock } from "lucide-react";
 import { Order } from "../types";
 import GlobalLoader from "./GlobalLoader";
+import { getFirebaseIdToken } from "../lib/firebase";
 
 interface InvoiceOnlineViewProps {
   orderId: string;
@@ -19,44 +20,49 @@ export default function InvoiceOnlineView({
   const [layout, setLayout] = useState<"standard" | "thermal">("standard");
 
   useEffect(() => {
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
-    if (!token) {
-      setError("Please sign in to view this invoice.");
-      setLoading(false);
-      return;
-    }
+    let active = true;
+    getFirebaseIdToken().then((token) => {
+      if (!active) return;
+      if (!token) {
+        setError("Please sign in to view this invoice.");
+        setLoading(false);
+        return;
+      }
 
-    fetch(`/api/orders`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to fetch order history");
-        return res.json();
+      fetch(`/api/orders`, {
+        headers: { Authorization: `Bearer ${token}` },
       })
-      .then((orders: Order[]) => {
-        const found = orders.find((o) => o.id === orderId || o.orderId === orderId);
-        if (!found) {
-          setError("Invoice not found or you are not authorized to view it.");
-        } else {
-          setOrder(found);
-        }
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error(err);
-        setError("Error loading invoice data.");
-        setLoading(false);
-      });
+        .then((res) => {
+          if (!res.ok) throw new Error("Failed to fetch order history");
+          return res.json();
+        })
+        .then((orders: Order[]) => {
+          if (!active) return;
+          const found = orders.find((o) => o.id === orderId || o.orderId === orderId);
+          if (!found) {
+            setError("Invoice not found or you are not authorized to view it.");
+          } else {
+            setOrder(found);
+          }
+          setLoading(false);
+        })
+        .catch((err) => {
+          console.error(err);
+          if (active) {
+            setError("Error loading invoice data.");
+            setLoading(false);
+          }
+        });
+    });
+    return () => { active = false; };
   }, [orderId]);
 
   const handleDownloadPDF = async () => {
-    const token =
-      localStorage.getItem("januzen_token") || sessionStorage.getItem("januzen_token");
+    const token = await getFirebaseIdToken();
     if (!token || !order) return;
 
     try {
-      const response = await fetch(`/api/orders/${order.id}/invoice/download?token=${token}`, {
+      const response = await fetch(`/api/orders/${order.id}/invoice/download?token=${encodeURIComponent(token)}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error("Failed to download PDF");

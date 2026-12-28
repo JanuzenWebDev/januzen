@@ -18,6 +18,7 @@ import { User, ShippingAddress, Order, OrderRewardsSummary } from "../types";
 import { BASIS_LABELS, formatRuleSummary } from "../utils/rewards";
 import { cachedFetchJson, isRateLimited, markRateLimited } from "../lib/apiCache";
 import { RazorpayGatewayModal } from "./RazorpayGatewayModal";
+import { getFirebaseIdToken } from "../lib/firebase";
 
 interface CheckoutViewProps {
   cartItems: CartItem[];
@@ -153,8 +154,9 @@ export default function CheckoutView({
     }
     if (isRateLimited()) return;
     let active = true;
-    const timer = window.setTimeout(() => {
-      const token = localStorage.getItem("januzen_token");
+    const timer = window.setTimeout(async () => {
+      const token = await getFirebaseIdToken();
+      if (!active) return;
       fetch("/api/rewards/estimate", {
         method: "POST",
         headers: {
@@ -347,7 +349,7 @@ export default function CheckoutView({
     }));
 
     try {
-      const token = localStorage.getItem("januzen_token");
+      const token = await getFirebaseIdToken();
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: {
