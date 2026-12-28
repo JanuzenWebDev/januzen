@@ -11,6 +11,7 @@ export function isSuperadminRole(role?: string | null): boolean {
 
 export interface User {
   id: string;
+  supabaseUid?: string;
   firebaseUid?: string;
   name: string;
   email: string;

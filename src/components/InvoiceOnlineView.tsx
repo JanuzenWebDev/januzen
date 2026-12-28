@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowLeft, Download, Printer, CheckCircle, Clock } from "lucide-react";
 import { Order } from "../types";
 import GlobalLoader from "./GlobalLoader";
-import { getFirebaseIdToken } from "../lib/firebase";
+import { getSupabaseAccessToken } from "../lib/supabase";
 
 interface InvoiceOnlineViewProps {
   orderId: string;
@@ -21,7 +21,7 @@ export default function InvoiceOnlineView({
 
   useEffect(() => {
     let active = true;
-    getFirebaseIdToken().then((token) => {
+    getSupabaseAccessToken().then((token) => {
       if (!active) return;
       if (!token) {
         setError("Please sign in to view this invoice.");
@@ -58,7 +58,7 @@ export default function InvoiceOnlineView({
   }, [orderId]);
 
   const handleDownloadPDF = async () => {
-    const token = await getFirebaseIdToken();
+    const token = await getSupabaseAccessToken();
     if (!token || !order) return;
 
     try {

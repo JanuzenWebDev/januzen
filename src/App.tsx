@@ -11,7 +11,7 @@ import { setupServiceWorkerVersionControl } from "./lib/versioning";
 import { cachedFetchJson, isRateLimited, markRateLimited } from "./lib/apiCache";
 import { ScrollTrigger } from "./lib/animations";
 import { useAuth } from "./contexts/AuthContext";
-import { getFirebaseIdToken } from "./lib/firebase";
+import { getSupabaseAccessToken } from "./lib/supabase";
 
 import HomeView from "./components/HomeView";
 import ShopView from "./components/ShopView";
@@ -93,7 +93,7 @@ export default function App() {
 
 function AppShell() {
   const { config: seasonal } = useSeasonal();
-  const { user: currentUser, setUser: setCurrentUser, authReady, logout: firebaseLogout } = useAuth();
+  const { user: currentUser, setUser: setCurrentUser, authReady, logout: supabaseLogout } = useAuth();
   const [nav, setNav] = React.useState<NavState>(() => {
     if (typeof window !== "undefined") {
       const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
@@ -104,6 +104,9 @@ function AppShell() {
       }
       if (pathname === "/admin") {
         return { page: "admin", params: {} };
+      }
+      if (pathname === "/login") {
+        return { page: "login", params: {} };
       }
       const pageParam = params.get("page");
       const orderIdParam = params.get("orderId");
@@ -194,7 +197,7 @@ function AppShell() {
   React.useEffect(() => {
     let active = true;
     if (currentUserId) {
-      getFirebaseIdToken().then(token => {
+      getSupabaseAccessToken().then(token => {
         if (!token || !active) return;
         fetch("/api/wishlist", {
           headers: { Authorization: `Bearer ${token}` }
@@ -219,7 +222,7 @@ function AppShell() {
       setNav({ page: "login", params: { redirectAfter: nav.page, redirectParams: nav.params } });
       return;
     }
-    const savedToken = await getFirebaseIdToken();
+    const savedToken = await getSupabaseAccessToken();
     if (!savedToken) return;
 
     try {
@@ -286,7 +289,7 @@ function AppShell() {
 
     async function verifySession() {
       incrementProgressTo(25);
-      const savedToken = await getFirebaseIdToken();
+      const savedToken = await getSupabaseAccessToken();
       if (savedToken) {
         syncServiceWorkerToken(savedToken);
       }
@@ -326,6 +329,8 @@ function AppShell() {
         setNav({ page: "admin-login", params: invite ? { invite } : {} });
       } else if (pathname === "/admin") {
         setNav({ page: "admin", params: {} });
+      } else if (pathname === "/login") {
+        setNav({ page: "login", params: {} });
       } else if (pageParam === "invoice" && orderIdParam) {
         setNav({ page: "invoice", params: { orderId: orderIdParam } });
       }
@@ -391,7 +396,7 @@ function AppShell() {
     lastNavSyncRef.current = now;
 
     async function syncData() {
-      const savedToken = await getFirebaseIdToken();
+      const savedToken = await getSupabaseAccessToken();
       if (savedToken) {
         try {
           const res = await fetch("/api/auth/profile", {
@@ -666,7 +671,7 @@ function AppShell() {
   };
 
   const handleLogout = async () => {
-    await firebaseLogout();
+    await supabaseLogout();
     syncServiceWorkerToken(null);
     showToastMsg("Signed out successfully.", "info");
     handleNavigate("home");

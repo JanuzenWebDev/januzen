@@ -243,6 +243,7 @@ const INITIAL_PRODUCTS: Product[] = [
 // Mongoose Mongodb Schema Rules
 const UserSchema = new Schema({
   id: { type: String, required: true, unique: true },
+  supabaseUid: { type: String, unique: true, sparse: true, index: true },
   firebaseUid: { type: String, unique: true, sparse: true, index: true },
   name: { type: String, required: true, maxlength: 100 },
   email: {
@@ -894,6 +895,16 @@ export const dbClient = {
     }
   },
 
+  getUserBySupabaseUid: async (supabaseUid: string): Promise<User | null> => {
+    if (!supabaseUid) return null;
+    if (isMongo) {
+      return MongoUser.findOne({ supabaseUid }).lean() as any;
+    } else {
+      const uArr = loadLocalDB().users;
+      return uArr.find(u => u.supabaseUid === supabaseUid) || null;
+    }
+  },
+
   getUserByFirebaseUid: async (firebaseUid: string): Promise<User | null> => {
     if (!firebaseUid) return null;
     if (isMongo) {
@@ -949,10 +960,10 @@ export const dbClient = {
   },
 
   /**
-   * Creates a Firebase-authenticated MongoDB user profile while enforcing uniqueness
-   * for firebaseUid, email, and verified E.164 phone number across both Mongo and JSON fallback.
+   * Creates a Supabase-authenticated MongoDB user profile while enforcing uniqueness
+   * for supabaseUid, email, and verified E.164 phone number across both Mongo and JSON fallback.
    */
-  createFirebaseUser: async (user: User): Promise<User> => {
+  createAuthUser: async (user: User): Promise<User> => {
     const now = new Date().toISOString();
     const normalizedPhone = user.phone ? normalizePhoneE164(user.phone) : "";
     const record: User = {
@@ -987,8 +998,14 @@ export const dbClient = {
       }
     } else {
       const db = loadLocalDB();
+      if (record.supabaseUid && db.users.some(u => u.supabaseUid === record.supabaseUid)) {
+        const dupErr: any = new Error("Supabase UID already registered.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { supabaseUid: 1 };
+        throw dupErr;
+      }
       if (record.firebaseUid && db.users.some(u => u.firebaseUid === record.firebaseUid)) {
-        const dupErr: any = new Error("Firebase UID already registered.");
+        const dupErr: any = new Error("Legacy UID already registered.");
         dupErr.code = 11000;
         dupErr.keyPattern = { firebaseUid: 1 };
         throw dupErr;
@@ -1016,10 +1033,10 @@ export const dbClient = {
   },
 
   /**
-   * Atomically updates/links Firebase identity fields onto an existing MongoDB user record,
+   * Atomically updates/links Supabase identity fields onto an existing MongoDB user record,
    * preserving its exact `id`, orders, addresses, loyalty points, and role.
    */
-  linkFirebaseToUser: async (userId: string, updates: Partial<User>): Promise<User | null> => {
+  linkAuthToUser: async (userId: string, updates: Partial<User>): Promise<User | null> => {
     const safeUpdates: any = { ...updates, updatedAt: new Date().toISOString() };
     if (safeUpdates.phone !== undefined && safeUpdates.phone !== "") {
       safeUpdates.phone = normalizePhoneE164(safeUpdates.phone);
@@ -1050,10 +1067,20 @@ export const dbClient = {
       if (idx === -1) return null;
 
       if (
+        safeUpdates.supabaseUid &&
+        db.users.some(u => u.id !== userId && u.supabaseUid === safeUpdates.supabaseUid)
+      ) {
+        const dupErr: any = new Error("Supabase UID already linked.");
+        dupErr.code = 11000;
+        dupErr.keyPattern = { supabaseUid: 1 };
+        throw dupErr;
+      }
+
+      if (
         safeUpdates.firebaseUid &&
         db.users.some(u => u.id !== userId && u.firebaseUid === safeUpdates.firebaseUid)
       ) {
-        const dupErr: any = new Error("Firebase UID already linked.");
+        const dupErr: any = new Error("Legacy UID already linked.");
         dupErr.code = 11000;
         dupErr.keyPattern = { firebaseUid: 1 };
         throw dupErr;

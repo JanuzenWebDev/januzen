@@ -22,7 +22,7 @@ import { Product, ProductOption } from "../types";
 import { getProductOptions } from "../utils/productOptions";
 import ProductCard from "./ProductCard";
 import { useAuth } from "../contexts/AuthContext";
-import { getFirebaseIdToken } from "../lib/firebase";
+import { getSupabaseAccessToken } from "../lib/supabase";
 
 interface ProductDetailViewProps {
   productId: string;
@@ -80,7 +80,7 @@ export default function ProductDetailView({
       (window as any).showToast?.("Please enter a review comment.", "error");
       return;
     }
-    const jwtToken = await getFirebaseIdToken();
+    const jwtToken = await getSupabaseAccessToken();
     if (!jwtToken) {
       (window as any).showToast?.("You must be signed in to post a product review.", "error");
       return;

@@ -25,7 +25,7 @@ import { NotificationDrawer } from "./NotificationDrawer";
 import { useSeasonal } from "../config/seasonal";
 import { animateCartBump, gsap, prefersReducedMotion } from "../lib/animations";
 import { isRateLimited, markRateLimited } from "../lib/apiCache";
-import { getFirebaseIdToken } from "../lib/firebase";
+import { getSupabaseAccessToken } from "../lib/supabase";
 import { Sparkles } from "lucide-react";
 
 interface NavbarProps {
@@ -219,7 +219,7 @@ export default function Navbar({
     if (!currentUserId || isRateLimited()) return;
     const now = Date.now();
     if (!force && now - lastNotifFetchRef.current < 30_000) return;
-    const jwtToken = await getFirebaseIdToken();
+    const jwtToken = await getSupabaseAccessToken();
     if (!jwtToken) return;
     lastNotifFetchRef.current = now;
     try {
@@ -248,7 +248,7 @@ export default function Navbar({
     // Slight delay avoids opening/aborting SSE during StrictMode double-mount
     const connectTimer = window.setTimeout(async () => {
       if (closed || isRateLimited()) return;
-      const jwtToken = await getFirebaseIdToken();
+      const jwtToken = await getSupabaseAccessToken();
       if (!jwtToken || closed || isRateLimited()) return;
       const streamUrl = `/api/updates/stream?token=${encodeURIComponent(jwtToken)}`;
       eventSource = new EventSource(streamUrl);
@@ -305,7 +305,7 @@ export default function Navbar({
   const handleMarkAllAsRead = async () => {
     const unread = notifications.filter((n) => !n.isRead);
     if (unread.length === 0) return;
-    const jwtToken = await getFirebaseIdToken();
+    const jwtToken = await getSupabaseAccessToken();
     if (!jwtToken) return;
     try {
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -324,7 +324,7 @@ export default function Navbar({
   };
 
   const handleMarkAsRead = async (notifId: string) => {
-    const jwtToken = await getFirebaseIdToken();
+    const jwtToken = await getSupabaseAccessToken();
     if (!jwtToken) return;
     try {
       const res = await fetch(`/api/notifications/${notifId}/read`, {

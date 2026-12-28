@@ -15,7 +15,7 @@ import AdminRewardsPanel from "./admin/AdminRewardsPanel";
 import AdminAccessPanel from "./admin/AdminAccessPanel";
 import { BulkProductImportModal } from "./BulkProductImportModal";
 import { cachedFetchJson, invalidateApiCache, isRateLimited, markRateLimited } from "../lib/apiCache";
-import { getFirebaseIdToken } from "../lib/firebase";
+import { getSupabaseAccessToken } from "../lib/supabase";
 import { useAuth } from "../contexts/AuthContext";
 
 export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page: string, params?: any) => void }) {
@@ -634,7 +634,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
     let interval: ReturnType<typeof setInterval> | null = null;
 
     async function verifyAndLoad() {
-      const savedToken = await getFirebaseIdToken();
+      const savedToken = await getSupabaseAccessToken();
       if (!active) return;
       if (!savedToken) {
         setToken(null);
@@ -668,7 +668,7 @@ export default function AdminDashboardView({ onNavigate }: { onNavigate?: (page:
           if (draftChangesRef.current.length > 0) {
             return; // pause background auto-refresh to prevent overwriting local drafts
           }
-          const freshToken = await getFirebaseIdToken();
+          const freshToken = await getSupabaseAccessToken();
           if (freshToken && active) {
             setToken(freshToken);
             fetchAllData(freshToken, true);

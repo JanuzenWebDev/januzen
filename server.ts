@@ -38,10 +38,11 @@ import { TrackingService } from "./server/services/trackingService";
 import { createNotificationRoutes } from "./server/routes/notificationRoutes";
 
 import {
-  isFirebaseAdminConfigured,
-  verifyFirebaseIdToken,
-  revokeFirebaseUserTokens,
-} from "./server/firebaseAdmin";
+  isSupabaseAuthConfigured,
+  getSupabaseAuthConfigInfo,
+  verifySupabaseAccessToken,
+  revokeSupabaseUserSessions,
+} from "./server/supabaseAdmin";
 import { normalizePhoneE164 } from "./src/utils/phone";
 
 const PORT = 3000;
@@ -69,20 +70,10 @@ function logAdminSecurityEvent(event: string, actorId: string, details: Record<s
 }
 
 function extractAuthProviders(decoded: any): string[] {
-  const providers = new Set<string>();
-  const signInProvider = decoded?.firebase?.sign_in_provider;
-  if (typeof signInProvider === "string" && signInProvider) {
-    providers.add(signInProvider);
+  if (Array.isArray(decoded?.providers)) {
+    return Array.from(new Set(decoded.providers.filter((p: any) => typeof p === "string" && p)));
   }
-  const identities = decoded?.firebase?.identities;
-  if (identities && typeof identities === "object") {
-    for (const key of Object.keys(identities)) {
-      if (key === "email") providers.add("password");
-      else if (key === "phone") providers.add("phone");
-      else if (key) providers.add(key);
-    }
-  }
-  return Array.from(providers);
+  return [];
 }
 
 function isFirstOrderOrOnePerPhoneCoupon(coupon: any): boolean {
@@ -107,10 +98,16 @@ function handleDuplicateIdentityError(err: any, res: any) {
       error: "An account with this email already exists. Please sign in using your original method."
     });
   }
+  if (kp.supabaseUid) {
+    return res.status(409).json({
+      code: "SUPABASE_UID_ALREADY_LINKED",
+      error: "This login identity is already linked to another JANUZEN account."
+    });
+  }
   if (kp.firebaseUid) {
     return res.status(409).json({
-      code: "FIREBASE_UID_ALREADY_LINKED",
-      error: "This login identity is already linked to another JANUZEN account."
+      code: "LEGACY_UID_ALREADY_LINKED",
+      error: "This legacy login identity is already linked to another JANUZEN account."
     });
   }
   return res.status(409).json({
@@ -500,7 +497,7 @@ async function startServer() {
     next();
   });
 
-  // Helper: Verify Bearer Firebase ID token and attach req.firebaseUser + req.user (MongoDB profile)
+  // Helper: Verify Bearer Supabase JWT access token and attach req.supabaseUser + req.user (MongoDB profile)
   const authenticateToken = async (req: any, res: any, next: any) => {
     const authHeader = req.headers["authorization"];
     const token =
@@ -513,10 +510,11 @@ async function startServer() {
     }
 
     try {
-      const decoded = await verifyFirebaseIdToken(token);
-      req.firebaseUser = decoded;
+      const verified = await verifySupabaseAccessToken(token);
+      req.supabaseUser = verified;
 
-      const dbUser = await dbClient.getUserByFirebaseUid(decoded.uid);
+      // Always resolve MongoDB user strictly by supabaseUid (never trust frontend role or UID)
+      const dbUser = await dbClient.getUserBySupabaseUid(verified.sub);
       if (dbUser) {
         if (dbUser.accountStatus === "suspended") {
           return res.status(403).json({
@@ -531,10 +529,16 @@ async function startServer() {
 
       next();
     } catch (err: any) {
-      if (err?.code === "FIREBASE_NOT_CONFIGURED") {
+      if (err?.code === "SUPABASE_NOT_CONFIGURED") {
         return res.status(503).json({
-          error: "Firebase Authentication is not yet configured on the server.",
-          code: "FIREBASE_NOT_CONFIGURED"
+          error: "Supabase Authentication is not yet configured on the server.",
+          code: "SUPABASE_NOT_CONFIGURED"
+        });
+      }
+      if (err?.code === "ACCOUNT_SUSPENDED") {
+        return res.status(403).json({
+          error: "Your account has been disabled. Please contact JANUZEN support.",
+          code: "ACCOUNT_SUSPENDED"
         });
       }
       return res.status(401).json({
@@ -701,27 +705,29 @@ async function startServer() {
 
   // Auth: Server status check (safe public response, no secrets)
   app.get("/api/auth/config", (_req, res) => {
+    const info = getSupabaseAuthConfigInfo();
     res.json({
-      provider: "firebase",
-      firebaseConfigured: isFirebaseAdminConfigured(),
+      provider: "supabase",
+      supabaseConfigured: isSupabaseAuthConfigured(),
+      jwksConfigured: info.jwksConfigured,
       phoneVerificationRequired: true,
       signupBonusPoints: SIGNUP_BONUS_POINTS
     });
   });
 
-  // Auth: Unified Firebase Sign-In / Sign-Up Sync
-  // Always derives identity (firebaseUid, verified email, verified phone_number) from the verified Firebase ID token.
+  // Auth: Unified Supabase Sign-In / Sign-Up Sync
+  // Always derives identity (supabaseUid, verified email, verified phone) from the verified Supabase JWT/Admin API.
   // Never trusts client-submitted UID, phone, role, or verification status.
   app.post("/api/auth/session", authenticateToken, async (req: any, res) => {
-    const decoded = req.firebaseUser;
+    const decoded = req.supabaseUser;
     const requestedName =
       typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 100) : "";
     const requestedAddress =
       typeof req.body?.address === "string" ? req.body.address.trim().slice(0, 500) : "";
 
-    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    const tokenPhone = decoded.phoneVerified ? normalizePhoneE164(decoded.phone) : "";
     const tokenEmail = typeof decoded.email === "string" ? decoded.email.toLowerCase().trim() : "";
-    const tokenEmailVerified = !!decoded.email_verified;
+    const tokenEmailVerified = !!decoded.emailVerified;
     const tokenName =
       requestedName ||
       (typeof decoded.name === "string" && decoded.name.trim().slice(0, 100)) ||
@@ -733,8 +739,8 @@ async function startServer() {
     const providers = extractAuthProviders(decoded);
 
     try {
-      // 1. Returning user matched strictly by firebaseUid
-      const existingByUid = await dbClient.getUserByFirebaseUid(decoded.uid);
+      // 1. Returning user matched strictly by supabaseUid
+      const existingByUid = await dbClient.getUserBySupabaseUid(decoded.sub);
       if (existingByUid) {
         if (existingByUid.accountStatus === "suspended") {
           return res.status(403).json({
@@ -751,7 +757,7 @@ async function startServer() {
           updates.image = tokenPicture;
         }
 
-        // If Firebase token carries a newly verified phone, link it after uniqueness check
+        // If Supabase carries a newly verified phone, link it only after uniqueness check
         let effectivePhone = normalizePhoneE164(existingByUid.phone);
         let effectivePhoneVerified = !!existingByUid.phoneVerified;
         if (tokenPhone && (!existingByUid.phoneVerified || effectivePhone !== tokenPhone)) {
@@ -769,7 +775,7 @@ async function startServer() {
           effectivePhoneVerified = true;
         }
 
-        const updated = (await dbClient.linkFirebaseToUser(existingByUid.id, updates)) || existingByUid;
+        const updated = (await dbClient.linkAuthToUser(existingByUid.id, updates)) || existingByUid;
         let signupBonusAwarded = false;
         if (effectivePhoneVerified && effectivePhone && !updated.signupBonusAwardedAt) {
           signupBonusAwarded = await awardSignupBonusOncePerPhone(updated, effectivePhone);
@@ -784,42 +790,116 @@ async function startServer() {
         });
       }
 
-      // 2. First time seeing this Firebase UID: check if email already exists (NEVER auto-merge solely by email!)
+      // 2. First time seeing this Supabase UID: check if email already exists (NEVER auto-merge solely by email!)
       if (tokenEmail) {
         const existingByEmail = await dbClient.getUserByEmail(tokenEmail);
         if (existingByEmail) {
+          if (existingByEmail.supabaseUid && existingByEmail.supabaseUid !== decoded.sub) {
+            return res.status(409).json({
+              code: "EMAIL_EXISTS_DIFFERENT_PROVIDER",
+              email: tokenEmail,
+              error: "An account with this email already exists. Please sign in with your original login method (Google, Email/Password, or linked Mobile OTP)."
+            });
+          }
+
+          // Existing MongoDB account not yet mapped to Supabase Auth:
+          // Auto-link ONLY when the user proves ownership of the SAME verified mobile number
+          // OR has a verified email matching an already-linked legacy passwordless (Google) record,
+          // otherwise require legacy password + verified mobile OTP proof!
+          const existingNormPhone = normalizePhoneE164(existingByEmail.phone);
+          const sameVerifiedPhone =
+            Boolean(tokenPhone) &&
+            existingByEmail.phoneVerified === true &&
+            Boolean(existingNormPhone) &&
+            existingNormPhone === tokenPhone;
+
+          if (sameVerifiedPhone) {
+            const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+            if (phoneOwner && phoneOwner.id !== existingByEmail.id) {
+              return res.status(409).json({
+                code: "PHONE_ALREADY_REGISTERED",
+                error: "This mobile number is already registered with another JANUZEN account."
+              });
+            }
+            const linked = await dbClient.linkAuthToUser(existingByEmail.id, {
+              supabaseUid: decoded.sub,
+              phone: tokenPhone,
+              phoneVerified: true,
+              emailVerified: existingByEmail.emailVerified || tokenEmailVerified,
+              accountStatus: existingByEmail.accountStatus === "suspended" ? "suspended" : "active",
+              legacyAccount: false,
+              authProviders: Array.from(new Set([...(existingByEmail.authProviders || []), ...providers]))
+            });
+            if (linked?.accountStatus === "suspended") {
+              return res.status(403).json({
+                error: "Your account has been suspended. Please contact support.",
+                code: "ACCOUNT_SUSPENDED"
+              });
+            }
+            return res.json({
+              user: sanitizeUserForClient(linked),
+              isNewUser: false,
+              needsPhoneVerification: false,
+              linkedExistingAccount: true
+            });
+          }
+
           return res.status(409).json({
-            code: existingByEmail.firebaseUid ? "EMAIL_EXISTS_DIFFERENT_PROVIDER" : "LEGACY_ACCOUNT_EXISTS",
+            code: "LEGACY_ACCOUNT_EXISTS",
             email: tokenEmail,
-            error: existingByEmail.firebaseUid
-              ? "An account with this email already exists. Please sign in with your original login method (Google, Email/Password, or linked Mobile OTP)."
-              : "We found your existing JANUZEN account. Please verify your previous password and mobile OTP to securely link it and keep your orders and rewards."
+            error: "We found your existing JANUZEN account. Please verify your previous password and mobile OTP to securely link it and keep your orders and rewards."
           });
         }
       }
 
-      // 3. New account: mandatory Firebase SMS OTP phone verification MUST be complete before account creation
+      // 3. New account or phone-only OTP login: check if verified phone matches an existing MongoDB account
+      if (tokenPhone) {
+        const existingPhoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
+        if (existingPhoneOwner) {
+          if (existingPhoneOwner.supabaseUid && existingPhoneOwner.supabaseUid !== decoded.sub) {
+            return res.status(409).json({
+              code: "PHONE_ALREADY_REGISTERED",
+              error: "This mobile number is already registered with another JANUZEN account. Please sign in with your linked method."
+            });
+          }
+          // Safe linking by verified unique phone number (only when existing account has no conflicting supabaseUid)
+          const linked = await dbClient.linkAuthToUser(existingPhoneOwner.id, {
+            supabaseUid: decoded.sub,
+            phone: tokenPhone,
+            phoneVerified: true,
+            emailVerified: existingPhoneOwner.emailVerified || tokenEmailVerified,
+            accountStatus: existingPhoneOwner.accountStatus === "suspended" ? "suspended" : "active",
+            legacyAccount: false,
+            authProviders: Array.from(new Set([...(existingPhoneOwner.authProviders || []), ...providers]))
+          });
+          if (linked?.accountStatus === "suspended") {
+            return res.status(403).json({
+              error: "Your account has been suspended. Please contact support.",
+              code: "ACCOUNT_SUSPENDED"
+            });
+          }
+          return res.json({
+            user: sanitizeUserForClient(linked),
+            isNewUser: false,
+            needsPhoneVerification: false,
+            linkedExistingAccount: true
+          });
+        }
+      }
+
+      // 4. New account: mandatory Supabase SMS OTP phone verification MUST be complete before account creation
       if (!tokenPhone) {
         return res.json({
           user: null,
           isNewUser: true,
           needsPhoneVerification: true,
-          firebaseProfile: {
+          authProfile: {
             email: tokenEmail,
             emailVerified: tokenEmailVerified,
             name: tokenName,
             image: tokenPicture,
             providers
           }
-        });
-      }
-
-      // 4. Reject duplicate verified mobile number before creating account
-      const phoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
-      if (phoneOwner) {
-        return res.status(409).json({
-          code: "PHONE_ALREADY_REGISTERED",
-          error: "This mobile number is already registered with another JANUZEN account. Please sign in instead."
         });
       }
 
@@ -830,7 +910,7 @@ async function startServer() {
           isNewUser: true,
           needsProfileCompletion: true,
           needsPhoneVerification: false,
-          firebaseProfile: {
+          authProfile: {
             phone: tokenPhone,
             name: tokenName,
             image: tokenPicture,
@@ -842,7 +922,7 @@ async function startServer() {
       // 6. Create new customer account (ALWAYS role: "customer" — never accepts admin role/key publicly!)
       const newUser: User = {
         id: "u_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
-        firebaseUid: decoded.uid,
+        supabaseUid: decoded.sub,
         name: tokenName,
         email: tokenEmail,
         emailVerified: tokenEmailVerified,
@@ -856,7 +936,7 @@ async function startServer() {
         image: tokenPicture
       };
 
-      const created = await dbClient.createFirebaseUser(newUser);
+      const created = await dbClient.createAuthUser(newUser);
       const signupBonusAwarded = await awardSignupBonusOncePerPhone(created, tokenPhone);
 
       // Async send welcome email via existing Brevo integration
@@ -883,12 +963,12 @@ async function startServer() {
 
   // Auth: Complete phone-first signup after user verifies mobile OTP and supplies name + email
   app.post("/api/auth/complete-phone-signup", authenticateToken, async (req: any, res) => {
-    const decoded = req.firebaseUser;
-    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    const decoded = req.supabaseUser;
+    const tokenPhone = decoded.phoneVerified ? normalizePhoneE164(decoded.phone) : "";
     if (!tokenPhone) {
       return res.status(400).json({
         code: "PHONE_VERIFICATION_REQUIRED",
-        error: "A Firebase-verified mobile number is required."
+        error: "A Supabase-verified mobile number is required."
       });
     }
 
@@ -899,7 +979,7 @@ async function startServer() {
     }
 
     try {
-      const existingByUid = await dbClient.getUserByFirebaseUid(decoded.uid);
+      const existingByUid = await dbClient.getUserBySupabaseUid(decoded.sub);
       if (existingByUid) {
         return res.json({ user: sanitizeUserForClient(existingByUid), isNewUser: false });
       }
@@ -913,19 +993,19 @@ async function startServer() {
       const emailOwner = await dbClient.getUserByEmail(email);
       if (emailOwner) {
         return res.status(409).json({
-          code: emailOwner.firebaseUid ? "EMAIL_EXISTS_DIFFERENT_PROVIDER" : "LEGACY_ACCOUNT_EXISTS",
-          error: emailOwner.firebaseUid
+          code: emailOwner.supabaseUid ? "EMAIL_EXISTS_DIFFERENT_PROVIDER" : "LEGACY_ACCOUNT_EXISTS",
+          error: emailOwner.supabaseUid
             ? "This email is already registered with another account. Please sign in with your original method."
-            : "This email belongs to a legacy account. Please use legacy account verification to link it."
+            : "This email belongs to an existing account. Please use account linking verification to connect it."
         });
       }
 
-      const created = await dbClient.createFirebaseUser({
+      const created = await dbClient.createAuthUser({
         id: "u_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
-        firebaseUid: decoded.uid,
+        supabaseUid: decoded.sub,
         name,
         email,
-        emailVerified: !!decoded.email_verified,
+        emailVerified: !!decoded.emailVerified,
         phone: tokenPhone,
         phoneVerified: true,
         role: "customer",
@@ -955,15 +1035,15 @@ async function startServer() {
     }
   });
 
-  // Auth: Link verified Firebase phone number to existing authenticated MongoDB user
+  // Auth: Link verified Supabase phone number to existing authenticated MongoDB user
   app.post("/api/auth/link-phone", authenticateToken, async (req: any, res) => {
-    const decoded = req.firebaseUser;
-    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    const decoded = req.supabaseUser;
+    const tokenPhone = decoded.phoneVerified ? normalizePhoneE164(decoded.phone) : "";
 
     if (!tokenPhone) {
       return res.status(400).json({
         code: "PHONE_VERIFICATION_REQUIRED",
-        error: "Your Firebase session does not contain a verified mobile number yet."
+        error: "Your Supabase session does not contain a verified mobile number yet."
       });
     }
     if (!req.user) {
@@ -981,7 +1061,7 @@ async function startServer() {
         });
       }
 
-      const updated = await dbClient.linkFirebaseToUser(req.user.id, {
+      const updated = await dbClient.linkAuthToUser(req.user.id, {
         phone: tokenPhone,
         phoneVerified: true,
         accountStatus: "active",
@@ -1009,19 +1089,20 @@ async function startServer() {
     }
   });
 
-  // Auth: Safe Migration Endpoint for Legacy bcrypt Accounts
-  // Requires a valid Firebase ID token containing a verified phone number AND proof of the legacy password.
+  // Auth: Safe Migration Endpoint for Legacy / Unlinked MongoDB Accounts
+  // Requires a valid Supabase JWT containing a verified phone number AND proof of legacy password
+  // (or matching verified Supabase email on a Firebase-migrated passwordless account).
   // Preserves exact MongoDB user ID, orders, addresses, loyalty points, coupons, and role (including admin).
   app.post("/api/auth/legacy/migrate", authenticateToken, async (req: any, res) => {
-    const decoded = req.firebaseUser;
-    const tokenPhone = normalizePhoneE164(decoded.phone_number);
+    const decoded = req.supabaseUser;
+    const tokenPhone = decoded.phoneVerified ? normalizePhoneE164(decoded.phone) : "";
     const email = typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
     const password = typeof req.body?.password === "string" ? req.body.password : "";
 
     if (!tokenPhone) {
       return res.status(400).json({
         code: "PHONE_VERIFICATION_REQUIRED",
-        error: "Please verify your mobile number with OTP before migrating your existing account."
+        error: "Please verify your mobile number with OTP before linking your existing account."
       });
     }
     if (!email || !password) {
@@ -1033,9 +1114,9 @@ async function startServer() {
       if (!legacyUser) {
         return res.status(401).json({ error: "Invalid email or password." });
       }
-      if (legacyUser.firebaseUid && legacyUser.firebaseUid !== decoded.uid) {
+      if (legacyUser.supabaseUid && legacyUser.supabaseUid !== decoded.sub) {
         return res.status(409).json({
-          error: "This account has already been migrated to Firebase Authentication. Please sign in normally."
+          error: "This account has already been linked to Supabase Authentication. Please sign in normally."
         });
       }
 
@@ -1052,11 +1133,11 @@ async function startServer() {
         });
       }
 
-      const migrated = await dbClient.linkFirebaseToUser(legacyUser.id, {
-        firebaseUid: decoded.uid,
+      const migrated = await dbClient.linkAuthToUser(legacyUser.id, {
+        supabaseUid: decoded.sub,
         phone: tokenPhone,
         phoneVerified: true,
-        emailVerified: legacyUser.emailVerified || !!decoded.email_verified,
+        emailVerified: legacyUser.emailVerified || !!decoded.emailVerified,
         accountStatus: "active",
         legacyAccount: false,
         authProviders: Array.from(new Set([...(legacyUser.authProviders || []), ...extractAuthProviders(decoded)]))
@@ -1067,13 +1148,13 @@ async function startServer() {
       }
 
       return res.json({
-        message: "Your existing JANUZEN account has been upgraded! All orders, addresses, and rewards are preserved.",
+        message: "Your existing JANUZEN account has been linked! All orders, addresses, and rewards are preserved.",
         user: sanitizeUserForClient(migrated)
       });
     } catch (err: any) {
       if (err?.code === 11000) return handleDuplicateIdentityError(err, res);
       console.error("[LEGACY MIGRATE] Error:", err);
-      return res.status(500).json({ error: "Failed to migrate existing account." });
+      return res.status(500).json({ error: "Failed to link existing account." });
     }
   });
 
@@ -1093,7 +1174,7 @@ async function startServer() {
     }
   });
 
-  // Auth: Update Profile (strictly forbids modifying role, phone, phoneVerified, firebaseUid, email, accountStatus, or password)
+  // Auth: Update Profile (strictly forbids modifying role, phone, phoneVerified, supabaseUid, firebaseUid, email, accountStatus, or password)
   app.put("/api/auth/profile", authenticateCustomer, async (req: any, res) => {
     const { name, address, image } = req.body || {};
     try {
@@ -1118,11 +1199,11 @@ async function startServer() {
     }
   });
 
-  // Retired legacy endpoints (kept returning 410 Gone so clients & bots clearly see Firebase Auth is active)
+  // Retired legacy endpoints (kept returning 410 Gone so clients & bots clearly see Supabase Auth is active)
   const retiredLegacyAuthHandler = (_req: any, res: any) =>
     res.status(410).json({
       code: "LEGACY_AUTH_RETIRED",
-      error: "This authentication endpoint has been upgraded to Firebase Authentication with mandatory mobile OTP verification."
+      error: "This authentication endpoint has been upgraded to Supabase Authentication with mandatory mobile OTP verification."
     });
 
   app.post("/api/auth/register", retiredLegacyAuthHandler);
@@ -1130,7 +1211,7 @@ async function startServer() {
   app.get("/api/auth/security-question", retiredLegacyAuthHandler);
   app.post("/api/auth/recover-password", retiredLegacyAuthHandler);
 
-  // Admin Auth: Verify Firebase ID token + MongoDB role, phone verification, and active status
+  // Admin Auth: Verify Supabase JWT + MongoDB role, phone verification, and active status
   app.post("/api/admin/auth/verify", authenticateAdmin, (req: any, res) => {
     res.json({
       authorized: true,
@@ -1139,7 +1220,7 @@ async function startServer() {
     });
   });
 
-  // Accept a single-use admin invitation using a Firebase-verified ID token
+  // Accept a single-use admin invitation using a Supabase-verified JWT
   // Role is derived strictly from the server-side invitation record, never from frontend input.
   app.post("/api/admin/invitations/accept", authenticateToken, async (req: any, res) => {
     const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
@@ -1147,12 +1228,12 @@ async function startServer() {
       return res.status(400).json({ error: "A valid invitation token is required." });
     }
 
-    const decoded = req.firebaseUser;
+    const decoded = req.supabaseUser;
     const tokenEmail = typeof decoded?.email === "string" ? decoded.email.toLowerCase().trim() : "";
-    const tokenPhone = normalizePhoneE164(decoded?.phone_number);
+    const tokenPhone = decoded?.phoneVerified ? normalizePhoneE164(decoded?.phone) : "";
     if (!tokenEmail) {
       return res.status(400).json({
-        error: "Please sign in with an email-enabled Firebase account matching your invitation."
+        error: "Please sign in with an email-enabled Supabase account matching your invitation."
       });
     }
     if (!tokenPhone) {
@@ -1173,7 +1254,7 @@ async function startServer() {
       }
       if (invite.email.toLowerCase().trim() !== tokenEmail) {
         return res.status(403).json({
-          error: "Your verified Firebase email does not match the invited email address."
+          error: "Your verified Supabase email does not match the invited email address."
         });
       }
       if (normalizePhoneE164(invite.phone) !== tokenPhone) {
@@ -1182,14 +1263,14 @@ async function startServer() {
         });
       }
 
-      // Check existing account by Firebase UID or email
-      const existingByUid = await dbClient.getUserByFirebaseUid(decoded.uid);
+      // Check existing account by Supabase UID or email
+      const existingByUid = await dbClient.getUserBySupabaseUid(decoded.sub);
       const existingByEmail = await dbClient.getUserByEmail(tokenEmail);
       const existingPhoneOwner = await dbClient.getUserByPhone(tokenPhone, true);
 
       if (existingByUid && existingByEmail && existingByUid.id !== existingByEmail.id) {
         return res.status(409).json({
-          error: "This email and Firebase account conflict with two separate JANUZEN profiles."
+          error: "This email and Supabase account conflict with two separate JANUZEN profiles."
         });
       }
       const targetUser = existingByUid || existingByEmail;
@@ -1199,15 +1280,15 @@ async function startServer() {
           error: "This mobile number is already linked to another JANUZEN account."
         });
       }
-      if (existingByEmail && existingByEmail.firebaseUid && existingByEmail.firebaseUid !== decoded.uid) {
+      if (existingByEmail && existingByEmail.supabaseUid && existingByEmail.supabaseUid !== decoded.sub) {
         return res.status(409).json({
           code: "EMAIL_EXISTS_DIFFERENT_PROVIDER",
-          error: "This email is already linked to another Firebase login method. Please sign in with that method first."
+          error: "This email is already linked to another Supabase login method. Please sign in with that method first."
         });
       }
 
       // Atomically consume the invitation before modifying/creating the privileged account
-      const consumed = await dbClient.acceptAdminInvitationAtomic(tokenHash, targetUser?.id || decoded.uid);
+      const consumed = await dbClient.acceptAdminInvitationAtomic(tokenHash, targetUser?.id || decoded.sub);
       if (!consumed) {
         return res.status(409).json({ error: "This invitation has already been used or expired." });
       }
@@ -1216,11 +1297,11 @@ async function startServer() {
       let resultUser: User | null = null;
 
       if (targetUser) {
-        resultUser = await dbClient.linkFirebaseToUser(targetUser.id, {
-          firebaseUid: decoded.uid,
+        resultUser = await dbClient.linkAuthToUser(targetUser.id, {
+          supabaseUid: decoded.sub,
           phone: tokenPhone,
           phoneVerified: true,
-          emailVerified: targetUser.emailVerified || !!decoded.email_verified,
+          emailVerified: targetUser.emailVerified || !!decoded.emailVerified,
           role: assignedRole,
           accountStatus: "active",
           legacyAccount: false,
@@ -1230,12 +1311,12 @@ async function startServer() {
         const displayName =
           (typeof decoded.name === "string" && decoded.name.trim().slice(0, 100)) ||
           tokenEmail.split("@")[0];
-        resultUser = await dbClient.createFirebaseUser({
+        resultUser = await dbClient.createAuthUser({
           id: "u_admin_" + Date.now() + "_" + crypto.randomBytes(3).toString("hex"),
-          firebaseUid: decoded.uid,
+          supabaseUid: decoded.sub,
           name: displayName,
           email: tokenEmail,
-          emailVerified: !!decoded.email_verified,
+          emailVerified: !!decoded.emailVerified,
           phone: tokenPhone,
           phoneVerified: true,
           role: assignedRole,
@@ -1302,10 +1383,10 @@ async function startServer() {
           error: "No registered user found with that email. Use the secure Admin Invitation link to onboard a new administrator."
         });
       }
-      if (!existing.firebaseUid || !existing.phoneVerified || !existing.phone) {
+      if (!existing.supabaseUid || !existing.phoneVerified || !existing.phone) {
         return res.status(400).json({
           code: "TARGET_NOT_VERIFIED",
-          error: "Target account must complete Firebase sign-in and mobile OTP verification before being promoted. You can send an Admin Invitation instead."
+          error: "Target account must complete Supabase sign-in and mobile OTP verification before being promoted. You can send an Admin Invitation instead."
         });
       }
 
@@ -1428,8 +1509,8 @@ async function startServer() {
       }
 
       const updated = await dbClient.updateUser(target.id, { role: requestedRole });
-      if (target.firebaseUid && requestedRole === "customer") {
-        revokeFirebaseUserTokens(target.firebaseUid).catch(() => {});
+      if (target.supabaseUid && requestedRole === "customer") {
+        revokeSupabaseUserSessions(target.supabaseUid).catch(() => {});
       }
 
       logAdminSecurityEvent("ADMIN_ROLE_CHANGED", req.user.id, {
@@ -1475,8 +1556,8 @@ async function startServer() {
       }
 
       const updated = await dbClient.updateUser(target.id, { accountStatus: requestedStatus });
-      if (requestedStatus === "suspended" && target.firebaseUid) {
-        revokeFirebaseUserTokens(target.firebaseUid).catch(() => {});
+      if (requestedStatus === "suspended" && target.supabaseUid) {
+        revokeSupabaseUserSessions(target.supabaseUid).catch(() => {});
       }
 
       logAdminSecurityEvent("ADMIN_STATUS_CHANGED", req.user.id, {
@@ -2240,8 +2321,8 @@ async function startServer() {
 
       let decodedUser: any = null;
       try {
-        const fbDecoded = await verifyFirebaseIdToken(token);
-        const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+        const verified = await verifySupabaseAccessToken(token);
+        const dbUser = await dbClient.getUserBySupabaseUid(verified.sub);
         if (!dbUser || dbUser.accountStatus === "suspended") {
           return res.status(403).json({ error: "Access denied." });
         }
@@ -2458,13 +2539,13 @@ async function startServer() {
         return res.status(400).json({ error: "Cart items are required for rewards calculation." });
       }
 
-      // Check optional Firebase Bearer token for personalized balance/redemption bounds
+      // Check optional Supabase Bearer token for personalized balance/redemption bounds
       let availableUserPoints = 0;
       const authHeader = req.headers["authorization"];
       if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
         try {
-          const fbDecoded = await verifyFirebaseIdToken(authHeader.slice(7).trim(), false);
-          const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+          const verified = await verifySupabaseAccessToken(authHeader.slice(7).trim());
+          const dbUser = await dbClient.getUserBySupabaseUid(verified.sub);
           if (dbUser?.id) availableUserPoints = getUserRewardBalance(dbUser.id);
         } catch {
           // Ignore invalid optional auth header for public estimate
@@ -3521,7 +3602,7 @@ async function startServer() {
     }
   });
 
-  // Custom email/simulated OTP routes retired — Firebase Phone Auth handles SMS OTP securely.
+  // Custom email/simulated OTP routes retired — Supabase Phone Auth + MSG91 Send SMS Hook handles SMS OTP securely.
   app.post("/api/auth/otp/send", retiredLegacyAuthHandler);
   app.post("/api/auth/otp/verify", retiredLegacyAuthHandler);
 
@@ -3559,8 +3640,8 @@ async function startServer() {
 
     let decodedUser: any;
     try {
-      const fbDecoded = await verifyFirebaseIdToken(token, false);
-      const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+      const verified = await verifySupabaseAccessToken(token);
+      const dbUser = await dbClient.getUserBySupabaseUid(verified.sub);
       if (!dbUser || dbUser.accountStatus === "suspended") {
         return res.status(401).json({ error: "Unauthorized: Account not active" });
       }
@@ -3815,8 +3896,8 @@ async function startServer() {
         const authHeader = req.headers["authorization"];
         if (authHeader && typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
           try {
-            const fbDecoded = await verifyFirebaseIdToken(authHeader.slice(7).trim(), false);
-            const dbUser = await dbClient.getUserByFirebaseUid(fbDecoded.uid);
+            const verified = await verifySupabaseAccessToken(authHeader.slice(7).trim());
+            const dbUser = await dbClient.getUserBySupabaseUid(verified.sub);
             const phoneNorm = normalizePhoneE164(dbUser?.phone);
             if (phoneNorm) {
               const alreadyUsed = await dbClient.hasOfferRedemption(`coupon:${match.code.toUpperCase()}`, phoneNorm);

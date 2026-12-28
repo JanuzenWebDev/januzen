@@ -8,7 +8,7 @@ import {
 import { Order } from "../types";
 import { safeLocalStorage as localStorage, safeSessionStorage as sessionStorage } from "../utils/storage";
 import { SAFE_SOCKET_OPTIONS } from "../lib/apiCache";
-import { getFirebaseIdToken } from "../lib/firebase";
+import { getSupabaseAccessToken } from "../lib/supabase";
 
 interface LiveTrackingViewProps {
   orderId?: string;
@@ -75,7 +75,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
   // 1. Fetch available orders for lookup selection
   const fetchOrders = React.useCallback(async () => {
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       if (!token) return;
 
       const isAdmin = currentUser?.isAdmin;
@@ -133,7 +133,7 @@ export default function LiveTrackingView({ orderId, onNavigate, currentUser }: L
     }
 
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       const headers: Record<string, string> = {};
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;

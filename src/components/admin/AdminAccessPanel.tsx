@@ -12,7 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { AdminInvitation, User } from "../../types";
-import { getFirebaseIdToken } from "../../lib/firebase";
+import { getSupabaseAccessToken } from "../../lib/supabase";
 
 interface AdminAccessPanelProps {
   currentUser: User | null;
@@ -42,7 +42,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
     setLoading(true);
     setError("");
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       if (!token) return;
       const res = await fetch("/api/superadmin/admins", {
         headers: { Authorization: `Bearer ${token}` },
@@ -72,7 +72,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
     setCreatedLink("");
     setSubmitting(true);
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       const res = await fetch("/api/superadmin/invitations", {
         method: "POST",
         headers: {
@@ -109,7 +109,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
     setSuccess("");
     setSubmitting(true);
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       const res = await fetch("/api/superadmin/admins", {
         method: "POST",
         headers: {
@@ -138,7 +138,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
     setError("");
     setSuccess("");
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       const res = await fetch(`/api/superadmin/invitations/${id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
@@ -160,7 +160,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
     setSuccess("");
     const nextStatus = target.accountStatus === "suspended" ? "active" : "suspended";
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       const res = await fetch(`/api/superadmin/admins/${target.id}/status`, {
         method: "PUT",
         headers: {
@@ -186,7 +186,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
     setError("");
     setSuccess("");
     try {
-      const token = await getFirebaseIdToken();
+      const token = await getSupabaseAccessToken();
       const res = await fetch(`/api/superadmin/admins/${target.id}/role`, {
         method: "PUT",
         headers: {
@@ -317,7 +317,7 @@ export default function AdminAccessPanel({ currentUser, onAdminsChanged }: Admin
             Promote Existing Verified User
           </h4>
           <p className="text-[11px] text-muted">
-            User must already be signed in via Firebase with a verified mobile number. Their account ID and history stay intact.
+            User must already be signed in via Supabase with a verified mobile number. Their account ID and history stay intact.
           </p>
           <input
             type="email"

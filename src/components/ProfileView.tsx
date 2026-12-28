@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { User, Product, WishlistItem, RewardTransaction } from "../types";
 import { BASIS_LABELS } from "../utils/rewards";
-import { getFirebaseIdToken } from "../lib/firebase";
+import { getSupabaseAccessToken } from "../lib/supabase";
 
 const AVATAR_PRESETS = [
   { name: "Classic Blue", url: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150" },
@@ -81,7 +81,7 @@ export default function ProfileView({
     if (!currentUser || activeTab !== "rewards") return;
     let active = true;
     setRewardLoading(true);
-    getFirebaseIdToken().then((token) => {
+    getSupabaseAccessToken().then((token) => {
       if (!token || !active) {
         if (active) setRewardLoading(false);
         return;
@@ -125,7 +125,7 @@ export default function ProfileView({
   }, [currentUser]);
 
   const fetchWishlistData = async () => {
-    const token = await getFirebaseIdToken();
+    const token = await getSupabaseAccessToken();
     if (!token) return;
     setWishlistLoading(true);
     try {
@@ -213,7 +213,7 @@ export default function ProfileView({
       return;
     }
 
-    const token = await getFirebaseIdToken();
+    const token = await getSupabaseAccessToken();
     if (!token) {
       setErrorMsg("Session expired. Please sign in again.");
       setLoading(false);
@@ -257,7 +257,7 @@ export default function ProfileView({
     productId: string,
     productType: "stationery" | "levra"
   ) => {
-    const token = await getFirebaseIdToken();
+    const token = await getSupabaseAccessToken();
     if (!token) return;
     try {
       const res = await fetch("/api/wishlist/toggle", {

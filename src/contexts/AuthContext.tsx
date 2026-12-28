@@ -1,11 +1,13 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
+import type { User as SupabaseUser } from "@supabase/supabase-js";
 import {
-  auth,
-  isFirebaseClientConfigured,
-  getFirebaseIdToken,
-  signOutFirebase,
-} from "../lib/firebase";
+  supabase,
+  isSupabaseClientConfigured,
+  getSupabaseAccessToken,
+  signOutSupabase,
+  hasConfirmedPhone,
+  getSupabaseUserProviders,
+} from "../lib/supabase";
 import { invalidateApiCache } from "../lib/apiCache";
 import type { User } from "../types";
 import { isAdminRole, isSuperadminRole } from "../types";
@@ -15,11 +17,12 @@ export interface SyncSessionResult {
   needsPhoneVerification: boolean;
   needsProfileCompletion?: boolean;
   isNewUser?: boolean;
+  linkedExistingAccount?: boolean;
   signupBonusAwarded?: boolean;
   conflictCode?: string;
   conflictEmail?: string;
   error?: string;
-  firebaseProfile?: {
+  authProfile?: {
     email?: string;
     emailVerified?: boolean;
     phone?: string;
@@ -30,15 +33,17 @@ export interface SyncSessionResult {
 }
 
 interface AuthContextValue {
-  firebaseUser: FirebaseUser | null;
+  supabaseUser: SupabaseUser | null;
   user: User | null;
   authReady: boolean;
   isConfigured: boolean;
   needsPhoneVerification: boolean;
   needsProfileCompletion: boolean;
+  passwordRecoveryMode: boolean;
+  clearPasswordRecoveryMode: () => void;
   isAdmin: boolean;
   isSuperadmin: boolean;
-  pendingProfile: SyncSessionResult["firebaseProfile"] | null;
+  pendingProfile: SyncSessionResult["authProfile"] | null;
   setUser: React.Dispatch<React.SetStateAction<User | null>>;
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
   syncSession: (extra?: { name?: string; address?: string }) => Promise<SyncSessionResult>;
@@ -58,21 +63,26 @@ function clearLegacyBrowserAuth() {
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [needsPhoneVerification, setNeedsPhoneVerification] = useState(false);
   const [needsProfileCompletion, setNeedsProfileCompletion] = useState(false);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
   const [pendingProfile, setPendingProfile] =
-    useState<SyncSessionResult["firebaseProfile"] | null>(null);
+    useState<SyncSessionResult["authProfile"] | null>(null);
 
   const getIdToken = useCallback(async (forceRefresh = false) => {
-    return getFirebaseIdToken(forceRefresh);
+    return getSupabaseAccessToken(forceRefresh);
+  }, []);
+
+  const clearPasswordRecoveryMode = useCallback(() => {
+    setPasswordRecoveryMode(false);
   }, []);
 
   const syncSession = useCallback(
     async (extra?: { name?: string; address?: string }): Promise<SyncSessionResult> => {
-      const token = await getFirebaseIdToken(true);
+      const token = await getSupabaseAccessToken(true);
       if (!token) {
         setUser(null);
         setNeedsPhoneVerification(false);
@@ -121,6 +131,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             user: data.user,
             needsPhoneVerification: reqPhone,
             isNewUser: data.isNewUser,
+            linkedExistingAccount: data.linkedExistingAccount,
             signupBonusAwarded: data.signupBonusAwarded,
           };
         }
@@ -128,14 +139,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(null);
         setNeedsPhoneVerification(Boolean(data.needsPhoneVerification));
         setNeedsProfileCompletion(Boolean(data.needsProfileCompletion));
-        setPendingProfile(data.firebaseProfile || null);
+        setPendingProfile(data.authProfile || null);
 
         return {
           user: null,
           needsPhoneVerification: Boolean(data.needsPhoneVerification),
           needsProfileCompletion: Boolean(data.needsProfileCompletion),
           isNewUser: data.isNewUser,
-          firebaseProfile: data.firebaseProfile,
+          authProfile: data.authProfile,
         };
       } catch (err: any) {
         return {
@@ -149,7 +160,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const refreshProfile = useCallback(async (): Promise<User | null> => {
-    const token = await getFirebaseIdToken();
+    const token = await getSupabaseAccessToken();
     if (!token) {
       setUser(null);
       return null;
@@ -174,29 +185,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async () => {
     try {
-      await signOutFirebase();
+      await signOutSupabase();
     } catch {}
     clearLegacyBrowserAuth();
     invalidateApiCache("/api/auth/profile");
-    setFirebaseUser(null);
+    setSupabaseUser(null);
     setUser(null);
     setNeedsPhoneVerification(false);
     setNeedsProfileCompletion(false);
+    setPasswordRecoveryMode(false);
     setPendingProfile(null);
   }, []);
 
   useEffect(() => {
-    // Purge legacy custom JWT tokens from browser storage so user objects are never treated as auth proof
     clearLegacyBrowserAuth();
 
-    if (!isFirebaseClientConfigured || !auth) {
+    if (!isSupabaseClientConfigured || !supabase) {
       setAuthReady(true);
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      setFirebaseUser(fbUser);
-      if (!fbUser) {
+    let active = true;
+
+    const handleSupabaseSession = async (event: string, sbUser: SupabaseUser | null, token: string | null) => {
+      if (!active) return;
+
+      if (event === "PASSWORD_RECOVERY") {
+        setPasswordRecoveryMode(true);
+      }
+
+      setSupabaseUser(sbUser);
+
+      if (!sbUser || !token) {
         setUser(null);
         setNeedsPhoneVerification(false);
         setNeedsProfileCompletion(false);
@@ -205,57 +225,81 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      // Sync with backend MongoDB profile using verified Firebase ID token
-      const token = await fbUser.getIdToken().catch(() => null);
-      if (token) {
-        try {
-          const res = await fetch("/api/auth/profile", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.user) {
-              setUser(data.user);
-              setNeedsPhoneVerification(!data.user.phoneVerified || !data.user.phone);
-              setNeedsProfileCompletion(false);
-              setPendingProfile(null);
-              setAuthReady(true);
-              return;
-            }
-          } else if (res.status === 404) {
-            // Authenticated in Firebase but profile/phone verification not finished yet
-            const fbPhone = fbUser.phoneNumber || "";
-            setUser(null);
-            setNeedsPhoneVerification(!fbPhone);
-            setNeedsProfileCompletion(!!fbPhone && !fbUser.email);
-            setPendingProfile({
-              email: fbUser.email || undefined,
-              emailVerified: fbUser.emailVerified,
-              phone: fbPhone || undefined,
-              name: fbUser.displayName || undefined,
-              image: fbUser.photoURL || undefined,
-              providers: fbUser.providerData.map((p) => p.providerId),
-            });
+      try {
+        const res = await fetch("/api/auth/profile", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!active) return;
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user) {
+            setUser(data.user);
+            setNeedsPhoneVerification(!data.user.phoneVerified || !data.user.phone);
+            setNeedsProfileCompletion(false);
+            setPendingProfile(null);
+            setAuthReady(true);
+            return;
           }
-        } catch {
-          // Offline or temporary network issue; leave ready
+        } else if (res.status === 404) {
+          const phoneConfirmed = hasConfirmedPhone(sbUser);
+          setUser(null);
+          setNeedsPhoneVerification(!phoneConfirmed);
+          setNeedsProfileCompletion(phoneConfirmed && !sbUser.email);
+          setPendingProfile({
+            email: sbUser.email || undefined,
+            emailVerified: Boolean(sbUser.email_confirmed_at),
+            phone: phoneConfirmed ? sbUser.phone : undefined,
+            name:
+              (typeof sbUser.user_metadata?.full_name === "string" && sbUser.user_metadata.full_name) ||
+              (typeof sbUser.user_metadata?.name === "string" && sbUser.user_metadata.name) ||
+              undefined,
+            image:
+              (typeof sbUser.user_metadata?.avatar_url === "string" && sbUser.user_metadata.avatar_url) ||
+              (typeof sbUser.user_metadata?.picture === "string" && sbUser.user_metadata.picture) ||
+              undefined,
+            providers: getSupabaseUserProviders(sbUser),
+          });
         }
+      } catch {
+        // Offline or temporary network issue; still mark authReady
       }
-      setAuthReady(true);
+
+      if (active) setAuthReady(true);
+    };
+
+    // Hydrate initial session immediately
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        const session = data.session;
+        return handleSupabaseSession("INITIAL_SESSION", session?.user || null, session?.access_token || null);
+      })
+      .catch(() => {
+        if (active) setAuthReady(true);
+      });
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
+      handleSupabaseSession(event, session?.user || null, session?.access_token || null);
     });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      subscription.subscription.unsubscribe();
+    };
   }, []);
 
   return (
     <AuthContext.Provider
       value={{
-        firebaseUser,
+        supabaseUser,
         user,
         authReady,
-        isConfigured: isFirebaseClientConfigured,
+        isConfigured: isSupabaseClientConfigured,
         needsPhoneVerification,
         needsProfileCompletion,
+        passwordRecoveryMode,
+        clearPasswordRecoveryMode,
         isAdmin: isAdminRole(user?.role) && user?.phoneVerified === true && user?.accountStatus === "active",
         isSuperadmin: isSuperadminRole(user?.role) && user?.phoneVerified === true && user?.accountStatus === "active",
         pendingProfile,

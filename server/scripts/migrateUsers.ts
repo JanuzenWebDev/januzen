@@ -1,6 +1,7 @@
 /**
- * Non-destructive MongoDB migration script for transitioning legacy JANUZEN customer
- * and administrator accounts to Firebase Authentication with mandatory phone verification.
+ * Non-destructive MongoDB migration script for transitioning JANUZEN customer
+ * and administrator accounts to Supabase Authentication (`supabaseUid`) with mandatory
+ * verified unique phone numbers.
  *
  * Usage:
  *   Dry run (default, makes zero writes): npx tsx server/scripts/migrateUsers.ts
@@ -8,11 +9,10 @@
  *   Promote existing admin to superadmin: npx tsx server/scripts/migrateUsers.ts --apply --promote-superadmin=owner@januzen.in
  *
  * Guarantees:
- * - Never deletes or resets any user account, ID, order, address, coupon, or reward balance.
+ * - Never deletes or resets any user account, MongoDB ID, order, address, coupon, or reward balance.
  * - Preserves all existing `admin` and `superadmin` privileges and MongoDB IDs.
  * - Normalizes phone strings to E.164 format (defaulting to +91).
- * - Flags unverified legacy accounts with legacyAccount: true and accountStatus: "pending_phone_verification"
- *   so they complete Firebase phone OTP verification before accessing protected APIs.
+ * - Flags accounts missing `supabaseUid` or verified phone so owners link them via Supabase OTP.
  * - Flags duplicate legacy phone numbers for manual review without colliding on the unique partial index.
  */
 import "dotenv/config";
@@ -45,7 +45,7 @@ async function run() {
 
   const phoneMap = new Map<string, string[]>();
   const adminAccounts: any[] = [];
-  let legacyFlagged = 0;
+  let pendingSupabaseLink = 0;
   let phonesNormalized = 0;
   let alreadyMigrated = 0;
   let superadminPromoted = false;
@@ -69,20 +69,21 @@ async function run() {
         currentRole: user.role,
         targetRole: shouldPromoteToSuperadmin ? "superadmin" : user.role,
         phone: normalized || user.phone || "(none)",
-        firebaseLinked: !!user.firebaseUid,
+        supabaseLinked: !!user.supabaseUid,
+        legacyFirebaseLinked: !!user.firebaseUid,
         phoneVerified: !!user.phoneVerified,
         accountStatus: user.accountStatus || (user.phoneVerified ? "active" : "pending_phone_verification"),
-        needsMigration: !user.firebaseUid || !user.phoneVerified || user.accountStatus !== "active",
+        needsMigration: !user.supabaseUid || !user.phoneVerified || user.accountStatus !== "active",
       });
     }
 
-    if (user.firebaseUid && user.phoneVerified && user.accountStatus === "active" && !shouldPromoteToSuperadmin) {
+    if (user.supabaseUid && user.phoneVerified && user.accountStatus === "active" && !shouldPromoteToSuperadmin) {
       alreadyMigrated++;
       continue;
     }
 
     const updates: any = {
-      legacyAccount: !user.firebaseUid,
+      legacyAccount: !user.supabaseUid,
       phoneVerified: !!user.phoneVerified,
       emailVerified: !!user.emailVerified,
       accountStatus: user.accountStatus || (user.phoneVerified ? "active" : "pending_phone_verification"),
@@ -99,8 +100,8 @@ async function run() {
       phonesNormalized++;
     }
 
-    if (!user.firebaseUid) {
-      legacyFlagged++;
+    if (!user.supabaseUid) {
+      pendingSupabaseLink++;
     }
 
     if (apply) {
@@ -110,7 +111,7 @@ async function run() {
 
   const duplicates = Array.from(phoneMap.entries()).filter(([, ids]) => ids.length > 1);
   if (duplicates.length > 0) {
-    console.warn("[MIGRATION] Duplicate legacy phone numbers detected (left unverified to avoid collisions):");
+    console.warn("[MIGRATION] Duplicate phone numbers detected (left unverified to avoid collisions):");
     for (const [phone, ids] of duplicates) {
       console.warn(`  - ${phone}: userIds=${ids.join(", ")}`);
     }
@@ -120,7 +121,7 @@ async function run() {
     console.log("[MIGRATION] Existing admin/superadmin accounts detected (IDs & privileges preserved):");
     for (const a of adminAccounts) {
       console.log(
-        `  - id=${a.id} email=${a.email} role=${a.currentRole}->${a.targetRole} phone=${a.phone} firebaseLinked=${a.firebaseLinked} phoneVerified=${a.phoneVerified} status=${a.accountStatus} needsMigration=${a.needsMigration}`
+        `  - id=${a.id} email=${a.email} role=${a.currentRole}->${a.targetRole} phone=${a.phone} supabaseLinked=${a.supabaseLinked} legacyFirebaseLinked=${a.legacyFirebaseLinked} phoneVerified=${a.phoneVerified} status=${a.accountStatus} needsMigration=${a.needsMigration}`
       );
     }
   } else {
@@ -134,10 +135,10 @@ async function run() {
   }
 
   console.log("[MIGRATION] Summary:");
-  console.log(`  - Already Firebase-linked, verified & active: ${alreadyMigrated}`);
-  console.log(`  - Legacy accounts flagged for OTP migration: ${legacyFlagged}`);
+  console.log(`  - Already Supabase-linked, verified & active: ${alreadyMigrated}`);
+  console.log(`  - Accounts awaiting Supabase UID linking: ${pendingSupabaseLink}`);
   console.log(`  - Phone strings normalized to E.164: ${phonesNormalized}`);
-  console.log(`  - Duplicate legacy phones needing review: ${duplicates.length}`);
+  console.log(`  - Duplicate phones needing review: ${duplicates.length}`);
   console.log(`  - Admin accounts preserved: ${adminAccounts.length}`);
   if (promoteEmail) {
     console.log(`  - Superadmin promotion (${promoteEmail}): ${superadminPromoted ? "applied/planned" : "no change or email not found"}`);

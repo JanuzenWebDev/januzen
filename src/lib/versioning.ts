@@ -135,7 +135,7 @@ function cleanupStorage(storage: Storage, storageName: string): void {
 }
 
 /**
- * Removes legacy custom JWT keys from browser storage (Firebase SDK manages its own session persistence).
+ * Removes legacy custom JWT keys from browser storage (Supabase SDK manages its own session persistence).
  */
 function validateAndPreserveSession(): void {
   clearAuthTokens();

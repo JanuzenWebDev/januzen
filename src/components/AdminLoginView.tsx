@@ -1,16 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ConfirmationResult,
-  RecaptchaVerifier,
-  createUserWithEmailAndPassword,
-  linkWithPhoneNumber,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPhoneNumber,
-  signInWithPopup,
-  updateProfile,
-} from "firebase/auth";
-import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
@@ -27,14 +16,13 @@ import type { User } from "../types";
 import { JanuzenLogo } from "./Logos";
 import {
   applyAuthPersistence,
-  auth,
-  createRecaptchaVerifier,
-  getFirebaseErrorMessage,
-  getFirebaseIdToken,
-  googleProvider,
-  isFirebaseClientConfigured,
-  signOutFirebase,
-} from "../lib/firebase";
+  getSupabaseAccessToken,
+  getSupabaseErrorMessage,
+  hasConfirmedPhone,
+  isSupabaseClientConfigured,
+  signOutSupabase,
+  supabase,
+} from "../lib/supabase";
 import { normalizePhoneE164, maskPhoneNumber } from "../utils/phone";
 import { useAuth } from "../contexts/AuthContext";
 
@@ -49,20 +37,20 @@ type AdminAuthStep =
   | "verify-otp"
   | "link-phone"
   | "forgot-password"
+  | "reset-password"
   | "legacy-migrate"
   | "invite-setup";
 
 type AdminLoginMethod = "email" | "otp";
 
 const OTP_COOLDOWN_SECONDS = 60;
-const RECAPTCHA_CONTAINER_ID = "januzen-admin-firebase-recaptcha";
 
 export default function AdminLoginView({
   onAdminAuthenticated,
   onNavigate,
   navigationParams,
 }: AdminLoginViewProps) {
-  const { setUser } = useAuth();
+  const { setUser, supabaseUser, passwordRecoveryMode, clearPasswordRecoveryMode } = useAuth();
 
   const inviteTokenFromUrl = React.useMemo(() => {
     if (typeof navigationParams?.invite === "string" && navigationParams.invite.trim()) {
@@ -76,13 +64,18 @@ export default function AdminLoginView({
   }, [navigationParams?.invite]);
 
   const [inviteToken, setInviteToken] = useState(inviteTokenFromUrl);
-  const [step, setStep] = useState<AdminAuthStep>(inviteTokenFromUrl ? "invite-setup" : "main");
+  const [step, setStep] = useState<AdminAuthStep>(() => {
+    if (passwordRecoveryMode) return "reset-password";
+    if (inviteTokenFromUrl) return "invite-setup";
+    return "main";
+  });
   const [loginMethod, setLoginMethod] = useState<AdminLoginMethod>("email");
 
   // Form fields
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [legacyPassword, setLegacyPassword] = useState("");
   const [countryCode, setCountryCode] = useState("+91");
   const [phoneInput, setPhoneInput] = useState("");
@@ -93,8 +86,7 @@ export default function AdminLoginView({
   const [otpMode, setOtpMode] = useState<"signin" | "link">("signin");
   const [activePhoneE164, setActivePhoneE164] = useState("");
   const [cooldown, setCooldown] = useState(0);
-  const confirmationRef = useRef<ConfirmationResult | null>(null);
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+  const oauthCheckDoneRef = useRef(false);
 
   // Feedback
   const [loading, setLoading] = useState(false);
@@ -109,19 +101,25 @@ export default function AdminLoginView({
   }, [inviteTokenFromUrl]);
 
   useEffect(() => {
+    if (passwordRecoveryMode) {
+      setStep("reset-password");
+    }
+  }, [passwordRecoveryMode]);
+
+  useEffect(() => {
     if (cooldown <= 0) return;
     const timer = window.setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
+  // Auto-verify returning Google OAuth session on /admin/login
   useEffect(() => {
-    return () => {
-      try {
-        recaptchaRef.current?.clear();
-      } catch {}
-      recaptchaRef.current = null;
-    };
-  }, []);
+    if (!supabaseUser || passwordRecoveryMode || oauthCheckDoneRef.current) return;
+    if (step === "verify-otp" || step === "legacy-migrate" || step === "link-phone") return;
+    if (supabaseUser.email && !email) setEmail(supabaseUser.email);
+    oauthCheckDoneRef.current = true;
+    verifyWithAdminBackend().catch(() => {});
+  }, [supabaseUser, passwordRecoveryMode]);
 
   const resetMessages = () => {
     setError("");
@@ -135,25 +133,19 @@ export default function AdminLoginView({
     return normalizePhoneE164(`${countryCode}${raw.replace(/\D/g, "")}`, countryCode);
   };
 
-  const ensureRecaptcha = (): RecaptchaVerifier => {
-    try {
-      recaptchaRef.current?.clear();
-    } catch {}
-    const verifier = createRecaptchaVerifier(RECAPTCHA_CONTAINER_ID);
-    recaptchaRef.current = verifier;
-    return verifier;
-  };
-
   const verifyWithAdminBackend = async () => {
-    const token = await getFirebaseIdToken(true);
-    if (!token) {
+    const token = await getSupabaseAccessToken(true);
+    if (!token || !supabase) {
       setError("Please sign in first to verify administrator access.");
       return;
     }
 
+    const { data: sess } = await supabase.auth.getSession();
+    const sbUser = sess.session?.user || null;
+
     // If accepting a superadmin-issued invitation, bind the account via the server first
     if (inviteToken.trim()) {
-      if (!auth?.currentUser?.phoneNumber) {
+      if (!hasConfirmedPhone(sbUser)) {
         setStep("link-phone");
         setSuccess("Please verify your mobile number via SMS OTP to activate your admin invitation.");
         return;
@@ -190,7 +182,6 @@ export default function AdminLoginView({
         return;
       }
       if (data.code === "ADMIN_PROFILE_NOT_FOUND") {
-        // Check if this is an unlinked legacy admin account
         const sessionRes = await fetch("/api/auth/session", {
           method: "POST",
           headers: {
@@ -223,8 +214,8 @@ export default function AdminLoginView({
   };
 
   const sendPhoneOtp = async (mode: "signin" | "link", e164Phone: string) => {
-    if (!auth) {
-      setError("Firebase Authentication is not configured yet.");
+    if (!supabase) {
+      setError("Supabase Authentication is not configured yet.");
       return false;
     }
     if (!e164Phone) {
@@ -232,15 +223,20 @@ export default function AdminLoginView({
       return false;
     }
     try {
-      const verifier = ensureRecaptcha();
-      let confirmation: ConfirmationResult;
-      if (mode === "link" && auth.currentUser) {
-        confirmation = await linkWithPhoneNumber(auth.currentUser, e164Phone, verifier);
+      applyAuthPersistence(true);
+      if (mode === "link") {
+        const { error: updateErr } = await supabase.auth.updateUser({
+          phone: e164Phone,
+        });
+        if (updateErr) throw updateErr;
       } else {
-        await applyAuthPersistence(true);
-        confirmation = await signInWithPhoneNumber(auth, e164Phone, verifier);
+        const { error: otpErr } = await supabase.auth.signInWithOtp({
+          phone: e164Phone,
+          options: { shouldCreateUser: false },
+        });
+        if (otpErr) throw otpErr;
       }
-      confirmationRef.current = confirmation;
+
       setOtpMode(mode);
       setActivePhoneE164(e164Phone);
       setOtp("");
@@ -249,27 +245,30 @@ export default function AdminLoginView({
       setSuccess(`OTP sent to ${maskPhoneNumber(e164Phone)}.`);
       return true;
     } catch (err: any) {
-      try {
-        recaptchaRef.current?.clear();
-      } catch {}
-      recaptchaRef.current = null;
-      setError(getFirebaseErrorMessage(err));
+      setError(getSupabaseErrorMessage(err));
       return false;
     }
   };
 
   const handleGoogleSignIn = async () => {
-    if (!auth) return setError("Firebase Authentication is not configured yet.");
+    if (!supabase) return setError("Supabase Authentication is not configured yet.");
     resetMessages();
     setLoading(true);
     try {
-      await applyAuthPersistence(true);
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user.email && !email) setEmail(cred.user.email);
-      await verifyWithAdminBackend();
+      applyAuthPersistence(true);
+      const redirectQuery = inviteToken.trim()
+        ? `?invite=${encodeURIComponent(inviteToken.trim())}`
+        : "";
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/admin/login${redirectQuery}`,
+          queryParams: { prompt: "select_account" },
+        },
+      });
+      if (oauthErr) throw oauthErr;
     } catch (err: any) {
-      setError(getFirebaseErrorMessage(err));
-    } finally {
+      setError(getSupabaseErrorMessage(err));
       setLoading(false);
     }
   };
@@ -277,16 +276,21 @@ export default function AdminLoginView({
   const handleEmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
-    if (!auth) return setError("Firebase Authentication is not configured yet.");
+    if (!supabase) return setError("Supabase Authentication is not configured yet.");
     if (!email.trim() || !password) return setError("Enter your email and password.");
 
     setLoading(true);
     try {
-      await applyAuthPersistence(true);
-      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      applyAuthPersistence(true);
+      const { error: signInErr } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      if (signInErr) throw signInErr;
+      oauthCheckDoneRef.current = true;
       await verifyWithAdminBackend();
     } catch (err: any) {
-      setError(getFirebaseErrorMessage(err));
+      setError(getSupabaseErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -295,7 +299,7 @@ export default function AdminLoginView({
   const handleInviteAccountCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
-    if (!auth) return setError("Firebase Authentication is not configured yet.");
+    if (!supabase) return setError("Supabase Authentication is not configured yet.");
     if (!inviteToken.trim()) return setError("A valid invitation token is required.");
     const cleanEmail = email.trim().toLowerCase();
     const normalizedPhone = getNormalizedPhone();
@@ -307,29 +311,43 @@ export default function AdminLoginView({
 
     setLoading(true);
     try {
-      await applyAuthPersistence(true);
-      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-      if (name.trim()) {
-        await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
-      }
-      await sendPhoneOtp("link", normalizedPhone);
-    } catch (err: any) {
-      if (err?.code === "auth/email-already-in-use") {
-        // Existing Firebase user accepting an invitation
-        try {
-          await signInWithEmailAndPassword(auth, cleanEmail, password);
-          if (!auth.currentUser?.phoneNumber) {
+      applyAuthPersistence(true);
+      const { data, error: signUpErr } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: { data: { full_name: name.trim() || undefined } },
+      });
+
+      if (signUpErr) {
+        const msg = String(signUpErr.message || "").toLowerCase();
+        if (signUpErr.code === "user_already_exists" || msg.includes("already registered")) {
+          const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password,
+          });
+          if (signInErr) throw signInErr;
+          oauthCheckDoneRef.current = true;
+          if (!hasConfirmedPhone(signInData.user)) {
             await sendPhoneOtp("link", normalizedPhone);
           } else {
             await verifyWithAdminBackend();
           }
           return;
-        } catch (signInErr: any) {
-          setError(getFirebaseErrorMessage(signInErr));
-          return;
         }
+        throw signUpErr;
       }
-      setError(getFirebaseErrorMessage(err));
+
+      if (!data.session) {
+        setSuccess(
+          "Account created. Please confirm your email address, then sign in at this invitation link to complete mobile verification."
+        );
+        return;
+      }
+
+      oauthCheckDoneRef.current = true;
+      await sendPhoneOtp("link", normalizedPhone);
+    } catch (err: any) {
+      setError(getSupabaseErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -355,7 +373,8 @@ export default function AdminLoginView({
     if (!normalizedPhone) return setError("Enter a valid mobile number.");
     setLoading(true);
     try {
-      await sendPhoneOtp(auth?.currentUser ? "link" : "signin", normalizedPhone);
+      const { data } = await supabase!.auth.getSession();
+      await sendPhoneOtp(data.session?.user ? "link" : "signin", normalizedPhone);
     } finally {
       setLoading(false);
     }
@@ -364,17 +383,23 @@ export default function AdminLoginView({
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
+    if (!supabase) return setError("Supabase Authentication is not configured yet.");
     const cleanOtp = otp.replace(/\D/g, "");
     if (cleanOtp.length !== 6) return setError("Enter the 6-digit OTP code.");
-    if (!confirmationRef.current) return setError("OTP session expired. Request a new code.");
+    if (!activePhoneE164) return setError("OTP session expired. Request a new code.");
 
     setLoading(true);
     try {
-      await confirmationRef.current.confirm(cleanOtp);
-      confirmationRef.current = null;
+      const { error: verifyErr } = await supabase.auth.verifyOtp({
+        phone: activePhoneE164,
+        token: cleanOtp,
+        type: otpMode === "link" ? "phone_change" : "sms",
+      });
+      if (verifyErr) throw verifyErr;
+      oauthCheckDoneRef.current = true;
       await verifyWithAdminBackend();
     } catch (err: any) {
-      setError(getFirebaseErrorMessage(err));
+      setError(getSupabaseErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -394,7 +419,7 @@ export default function AdminLoginView({
   const handleLegacyMigrate = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
-    if (!auth?.currentUser?.phoneNumber) {
+    if (!hasConfirmedPhone(supabaseUser)) {
       setStep("link-phone");
       setError("Verify your mobile number via SMS OTP first.");
       return;
@@ -404,7 +429,7 @@ export default function AdminLoginView({
     }
     setLoading(true);
     try {
-      const token = await getFirebaseIdToken(true);
+      const token = await getSupabaseAccessToken(true);
       const res = await fetch("/api/auth/legacy/migrate", {
         method: "POST",
         headers: {
@@ -418,12 +443,12 @@ export default function AdminLoginView({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Could not verify legacy admin account.");
+        setError(data.error || "Could not verify existing admin account.");
         return;
       }
       await verifyWithAdminBackend();
     } catch (err: any) {
-      setError(err?.message || "Migration request failed.");
+      setError(err?.message || "Account linking request failed.");
     } finally {
       setLoading(false);
     }
@@ -432,16 +457,40 @@ export default function AdminLoginView({
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
-    if (!auth) return setError("Firebase Authentication is not configured yet.");
+    if (!supabase) return setError("Supabase Authentication is not configured yet.");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       return setError("Enter a valid administrator email address.");
     }
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        { redirectTo: `${window.location.origin}/admin/login` }
+      );
+      if (resetErr) throw resetErr;
       setSuccess("Password reset link sent to your email inbox.");
     } catch (err: any) {
-      setError(getFirebaseErrorMessage(err));
+      setError(getSupabaseErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSetNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (!supabase) return setError("Supabase Authentication is not configured yet.");
+    if (newPassword.length < 8) return setError("Password must be at least 8 characters.");
+    setLoading(true);
+    try {
+      const { error: updateErr } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateErr) throw updateErr;
+      clearPasswordRecoveryMode();
+      setNewPassword("");
+      setSuccess("Password updated. Verifying admin access...");
+      await verifyWithAdminBackend();
+    } catch (err: any) {
+      setError(getSupabaseErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -449,17 +498,17 @@ export default function AdminLoginView({
 
   const handleSwitchAccount = async () => {
     resetMessages();
-    confirmationRef.current = null;
-    await signOutFirebase().catch(() => {});
+    oauthCheckDoneRef.current = false;
+    await signOutSupabase().catch(() => {});
     setOtp("");
     setPassword("");
     setStep(inviteToken ? "invite-setup" : "main");
   };
 
+  const phoneConfirmed = hasConfirmedPhone(supabaseUser);
+
   return (
     <div className="min-h-[78vh] flex items-center justify-center px-4 py-10 sm:py-14 bg-canvas transition-colors">
-      <div id={RECAPTCHA_CONTAINER_ID} />
-
       <div className="w-full max-w-[440px] bg-surface rounded-2xl border border-line shadow-[var(--shadow-card)] p-6 sm:p-8">
         {/* Header */}
         <div className="flex flex-col items-center text-center mb-6">
@@ -478,8 +527,10 @@ export default function AdminLoginView({
               ? "Link verified mobile"
               : step === "forgot-password"
               ? "Reset admin password"
+              : step === "reset-password"
+              ? "Choose new password"
               : step === "legacy-migrate"
-              ? "Upgrade existing admin"
+              ? "Link existing admin"
               : "Administrator sign in"}
           </h1>
           <p className="text-sm text-muted mt-1.5 max-w-[34ch] leading-relaxed">
@@ -490,20 +541,22 @@ export default function AdminLoginView({
               : step === "link-phone"
               ? "Administrator accounts require a verified mobile number."
               : step === "forgot-password"
-              ? "We'll send a secure Firebase password reset link."
+              ? "We'll send a secure Supabase password reset link."
+              : step === "reset-password"
+              ? "Set a strong password (minimum 8 characters)."
               : step === "legacy-migrate"
               ? "Confirm your previous password to preserve your admin ID and access."
-              : "Authorized staff only. Protected by Firebase Auth and mobile OTP."}
+              : "Authorized staff only. Protected by Supabase Auth and mobile OTP."}
           </p>
         </div>
 
-        {!isFirebaseClientConfigured && (
+        {!isSupabaseClientConfigured && (
           <div className="mb-5 p-3 rounded-xl bg-accent-soft border border-accent/35 text-ink text-xs flex items-start gap-2.5 leading-relaxed">
             <AlertCircle className="w-4 h-4 text-accent-hover shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold">Firebase setup required</p>
+              <p className="font-semibold">Supabase setup required</p>
               <p className="mt-0.5 text-muted">
-                Configure your <code>VITE_FIREBASE_*</code> and server Firebase Admin keys to sign in.
+                Configure <code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>, and server Supabase Auth secrets to sign in.
               </p>
             </div>
           </div>
@@ -528,7 +581,7 @@ export default function AdminLoginView({
           <>
             <button
               type="button"
-              disabled={loading || !isFirebaseClientConfigured}
+              disabled={loading || !isSupabaseClientConfigured}
               onClick={handleGoogleSignIn}
               className="w-full py-2.5 px-4 rounded-xl border border-line bg-surface hover:bg-surface-muted text-ink font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
             >
@@ -632,7 +685,7 @@ export default function AdminLoginView({
 
                 <button
                   type="submit"
-                  disabled={loading || !isFirebaseClientConfigured}
+                  disabled={loading || !isSupabaseClientConfigured}
                   className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed mt-1"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -667,7 +720,7 @@ export default function AdminLoginView({
 
                 <button
                   type="submit"
-                  disabled={loading || !isFirebaseClientConfigured}
+                  disabled={loading || !isSupabaseClientConfigured}
                   className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed mt-1"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
@@ -685,7 +738,7 @@ export default function AdminLoginView({
                 }}
                 className="font-semibold text-primary hover:underline cursor-pointer"
               >
-                Upgrade an existing admin account
+                Link an existing admin account
               </button>
             </div>
           </>
@@ -759,7 +812,7 @@ export default function AdminLoginView({
 
             <button
               type="submit"
-              disabled={loading || !isFirebaseClientConfigured}
+              disabled={loading || !isSupabaseClientConfigured}
               className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -769,7 +822,7 @@ export default function AdminLoginView({
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={loading || !isFirebaseClientConfigured}
+              disabled={loading || !isSupabaseClientConfigured}
               className="w-full py-2.5 px-4 rounded-xl border border-line bg-surface hover:bg-surface-muted text-ink font-semibold text-xs cursor-pointer disabled:opacity-55"
             >
               Or accept using Google account
@@ -817,7 +870,7 @@ export default function AdminLoginView({
 
             <button
               type="submit"
-              disabled={loading || !isFirebaseClientConfigured}
+              disabled={loading || !isSupabaseClientConfigured}
               className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -888,7 +941,7 @@ export default function AdminLoginView({
         {/* ================= LEGACY ADMIN MIGRATION ================= */}
         {step === "legacy-migrate" && (
           <form onSubmit={handleLegacyMigrate} className="space-y-3.5">
-            {!auth?.currentUser?.phoneNumber && (
+            {!phoneConfirmed && (
               <div className="p-3.5 rounded-xl bg-surface-muted border border-line text-xs text-muted leading-relaxed">
                 <p className="font-semibold text-ink mb-1">Step 1: Verify your mobile number</p>
                 <p>Complete SMS OTP verification first, then return to confirm your previous admin password.</p>
@@ -931,7 +984,7 @@ export default function AdminLoginView({
 
             <button
               type="submit"
-              disabled={loading || !auth?.currentUser?.phoneNumber}
+              disabled={loading || !phoneConfirmed}
               className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -971,7 +1024,7 @@ export default function AdminLoginView({
 
             <button
               type="submit"
-              disabled={loading || !isFirebaseClientConfigured}
+              disabled={loading || !isSupabaseClientConfigured}
               className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
@@ -991,11 +1044,49 @@ export default function AdminLoginView({
           </form>
         )}
 
+        {/* ================= SET NEW PASSWORD (RECOVERY) ================= */}
+        {step === "reset-password" && (
+          <form onSubmit={handleSetNewPassword} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1.5">New Admin Password</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 8 characters"
+                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-line bg-canvas/50 dark:bg-canvas text-sm text-ink focus:bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink cursor-pointer"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !isSupabaseClientConfigured}
+              className="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-primary-fg font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Update Password & Verify Access
+            </button>
+          </form>
+        )}
+
         {/* Footer */}
         <div className="mt-6 pt-4 border-t border-line flex items-center justify-between text-xs text-muted">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" />
-            Firebase Auth + OTP
+            Supabase Auth + OTP
           </span>
           <button
             type="button"

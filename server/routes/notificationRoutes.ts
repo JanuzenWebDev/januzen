@@ -1,10 +1,10 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { NotificationController } from "../controllers/notificationController";
 
-// Fail-closed guard when a caller does not inject Firebase authenticateAdmin middleware.
+// Fail-closed guard when a caller does not inject Supabase authenticateAdmin middleware.
 export const authenticateAdminRoute = (_req: Request, res: Response, _next: NextFunction): void => {
   res.status(503).json({
-    error: "Firebase admin authorization middleware is not attached to this route.",
+    error: "Supabase admin authorization middleware is not attached to this route.",
     code: "ADMIN_AUTH_MISCONFIGURED"
   });
 };
