@@ -48,6 +48,123 @@ import { normalizePhoneE164 } from "./src/utils/phone";
 const PORT = 3000;
 const SIGNUP_BONUS_POINTS = Math.max(0, Math.floor(Number(process.env.SIGNUP_BONUS_POINTS ?? "50") || 0));
 
+// --- SERVER-SIDE MAINTENANCE MODE CONFIGURATION ---
+// Enabled by default unless MAINTENANCE_MODE is explicitly set to "false".
+const MAINTENANCE_BYPASS_COOKIE = "januzen_maint_bypass";
+const PUBLIC_MAINT_ASSETS = new Set([
+  "/logo.png",
+  "/favicon.png",
+  "/apple-touch-icon.png",
+  "/appicon.png",
+  "/badge.png",
+  "/badge-96x96.png",
+  "/icon-72x72.png",
+  "/icon-96x96.png",
+  "/icon-128x128.png",
+  "/icon-192x192.png",
+  "/icon-256x256.png",
+  "/icon-384x384.png",
+  "/icon-512x512.png",
+  "/icon-maskable-192x192.png",
+  "/icon-maskable-512x512.png",
+  "/manifest.json",
+]);
+
+function isMaintenanceMode(): boolean {
+  return String(process.env.MAINTENANCE_MODE ?? "true").trim().toLowerCase() !== "false";
+}
+
+function getCookieValue(cookieHeader: string | undefined, name: string): string {
+  if (!cookieHeader) return "";
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return "";
+}
+
+function safeTokenMatch(candidate: string, expected: string): boolean {
+  if (!candidate || !expected) return false;
+  const a = crypto.createHash("sha256").update(candidate).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function hasValidMaintenanceBypass(req: { headers?: Record<string, any> }): boolean {
+  const configuredToken = String(process.env.MAINTENANCE_BYPASS_TOKEN || "").trim();
+  if (!configuredToken) return false;
+  const headerToken = String(req.headers?.["x-maintenance-bypass"] || "").trim();
+  if (headerToken && safeTokenMatch(headerToken, configuredToken)) return true;
+  const cookieToken = getCookieValue(
+    typeof req.headers?.cookie === "string" ? req.headers.cookie : undefined,
+    MAINTENANCE_BYPASS_COOKIE
+  );
+  return Boolean(cookieToken && safeTokenMatch(cookieToken, configuredToken));
+}
+
+function isAllowedDevMaintenancePath(pathname: string): boolean {
+  if (PUBLIC_MAINT_ASSETS.has(pathname)) return true;
+  if (pathname === "/src/maintenance-main.tsx") return true;
+  if (pathname.startsWith("/src/components/maintenance/")) return true;
+  if (pathname === "/src/components/Logos.tsx") return true;
+  if (pathname === "/src/index.css") return true;
+  if (
+    pathname.startsWith("/@vite/") ||
+    pathname.startsWith("/@id/") ||
+    pathname.startsWith("/@fs/") ||
+    pathname === "/@react-refresh" ||
+    pathname.startsWith("/node_modules/")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function collectMaintenanceProdAssets(distPath: string): Set<string> {
+  const allowed = new Set<string>(PUBLIC_MAINT_ASSETS);
+  const htmlPath = path.join(distPath, "maintenance.html");
+  if (!fs.existsSync(htmlPath)) return allowed;
+  try {
+    const queue: string[] = [];
+    const seen = new Set<string>();
+    const html = fs.readFileSync(htmlPath, "utf8");
+    const attrRegex = /(?:src|href)=["'](\/assets\/[^"'?#]+)["']/g;
+    let m: RegExpExecArray | null;
+    while ((m = attrRegex.exec(html)) !== null) {
+      queue.push(m[1]);
+    }
+    while (queue.length > 0) {
+      const assetUrl = queue.shift()!;
+      if (seen.has(assetUrl)) continue;
+      seen.add(assetUrl);
+      allowed.add(assetUrl);
+      if (!assetUrl.endsWith(".js") && !assetUrl.endsWith(".css")) continue;
+      const filePath = path.join(distPath, assetUrl.replace(/^\/+/, ""));
+      if (!fs.existsSync(filePath)) continue;
+      const content = fs.readFileSync(filePath, "utf8");
+      const refRegex = /(?:from\s*|import\s*\(|url\()\s*["']?((?:\.\/|\/assets\/)[^"'`\s)]+)["']?/g;
+      let r: RegExpExecArray | null;
+      while ((r = refRegex.exec(content)) !== null) {
+        const raw = r[1].split(/[?#]/)[0];
+        const resolved = raw.startsWith("./")
+          ? path.posix.join(path.posix.dirname(assetUrl), raw)
+          : raw;
+        if (resolved.startsWith("/assets/") && !seen.has(resolved)) {
+          queue.push(resolved);
+        }
+      }
+    }
+  } catch (err) {
+    console.error("[MAINTENANCE] Failed to index maintenance asset allowlist:", err);
+  }
+  return allowed;
+}
+
 function sanitizeUserForClient(user: any): User {
   if (!user) return user;
   const copy = { ...user };
@@ -479,6 +596,109 @@ async function startServer() {
   });
 
 
+
+  // Reference populated after Vite dev middleware is created (before server starts listening).
+  let viteDevServer: any = null;
+  const distPath = path.join(process.cwd(), "dist");
+  const prodMaintenanceAssets =
+    process.env.NODE_ENV === "production" ? collectMaintenanceProdAssets(distPath) : new Set<string>();
+
+  // Public status probe for maintenance mode (safe, non-sensitive boolean only)
+  app.get("/api/maintenance/status", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ maintenance: isMaintenanceMode() });
+  });
+
+  // Strict server-side Maintenance Mode enforcement (runs before sitemap, APIs, static files & SPA)
+  app.use(async (req, res, next) => {
+    if (!isMaintenanceMode()) return next();
+
+    const configuredToken = String(process.env.MAINTENANCE_BYPASS_TOKEN || "").trim();
+    const previewQuery = typeof req.query.preview === "string" ? req.query.preview.trim() : "";
+    if (configuredToken && previewQuery && safeTokenMatch(previewQuery, configuredToken)) {
+      res.setHeader(
+        "Set-Cookie",
+        `${MAINTENANCE_BYPASS_COOKIE}=${encodeURIComponent(configuredToken)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=86400`
+      );
+      const cleanUrl = req.path || "/";
+      return res.redirect(302, cleanUrl);
+    }
+
+    if (hasValidMaintenanceBypass(req)) return next();
+
+    const pathname = req.path || "/";
+
+    // Allow only non-sensitive status endpoints during maintenance
+    if (pathname === "/api/maintenance/status" || pathname === "/api/version") {
+      return next();
+    }
+
+    // Disallow crawlers from indexing 503 routes during maintenance
+    if (pathname === "/robots.txt") {
+      res.setHeader("Cache-Control", "no-store");
+      res.type("text/plain").send("User-agent: *\nDisallow: /\n");
+      return;
+    }
+
+    // Block all application API endpoints with HTTP 503
+    if (pathname.startsWith("/api/")) {
+      res.setHeader("Retry-After", "3600");
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(503).json({
+        maintenance: true,
+        error: "JANUZEN is currently undergoing maintenance. Please check back soon.",
+      });
+    }
+
+    // Allow only strictly scoped branding/maintenance assets
+    if (process.env.NODE_ENV !== "production") {
+      if (isAllowedDevMaintenancePath(pathname)) {
+        if (viteDevServer) return viteDevServer.middlewares(req, res, next);
+        return next();
+      }
+    } else if (prodMaintenanceAssets.has(pathname)) {
+      const targetFile = path.join(distPath, pathname.replace(/^\/+/, ""));
+      if (fs.existsSync(targetFile)) {
+        return res.sendFile(targetFile);
+      }
+    }
+
+    // Reject non-GET/HEAD requests for protected web routes during maintenance
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.setHeader("Retry-After", "3600");
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(503).json({
+        maintenance: true,
+        error: "JANUZEN is currently undergoing maintenance.",
+      });
+    }
+
+    // Serve isolated Maintenance Mode HTML entry with HTTP 503
+    res.status(503);
+    res.setHeader("Retry-After", "3600");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+
+    if (process.env.NODE_ENV !== "production") {
+      try {
+        const maintHtmlPath = path.join(process.cwd(), "maintenance.html");
+        const template = fs.readFileSync(maintHtmlPath, "utf8");
+        const html = viteDevServer
+          ? await viteDevServer.transformIndexHtml(req.originalUrl, template)
+          : template;
+        return res.status(503).type("html").send(html);
+      } catch (err) {
+        console.error("[MAINTENANCE] Failed to render dev maintenance.html:", err);
+        return res.status(503).type("text/plain").send("JANUZEN is currently under maintenance. Please check back soon.");
+      }
+    }
+
+    const builtMaintPath = path.join(distPath, "maintenance.html");
+    if (fs.existsSync(builtMaintPath)) {
+      return res.sendFile(builtMaintPath);
+    }
+    return res.status(503).type("text/plain").send("JANUZEN is currently under maintenance. Please check back soon.");
+  });
 
   // Sitemap routing
   app.use("/", sitemapRouter);
@@ -4085,9 +4305,9 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: "spa",
     });
+    viteDevServer = vite;
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
@@ -4099,6 +4319,14 @@ async function startServer() {
     cors: { origin: "*" }
   });
   ioInstance = io;
+
+  // Reject live Socket.IO connections during maintenance mode unless explicitly bypassed
+  io.use((socket, next) => {
+    if (isMaintenanceMode() && !hasValidMaintenanceBypass(socket.request)) {
+      return next(new Error("MAINTENANCE_MODE"));
+    }
+    return next();
+  });
 
   io.on("connection", (socket) => {
     socket.on("join-order", async (orderId) => {

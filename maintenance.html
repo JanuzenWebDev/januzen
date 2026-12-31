@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" class="dark" data-jm-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta
+      name="description"
+      content="JANUZEN is getting a fresh new experience. We're upgrading the way you shop, discover, and connect with us."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="JANUZEN — Something Better Is On Its Way" />
+    <meta
+      property="og:description"
+      content="JANUZEN is getting a fresh new experience. Take a break and explore our interactive playground while we get things ready."
+    />
+    <meta property="og:image" content="/logo.png" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="apple-touch-icon" href="/logo.png" />
+    <meta name="theme-color" content="#040914" />
+    <title>JANUZEN — Something Better Is On Its Way</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("januzen_maint_theme");
+          var theme = saved === "light" ? "light" : "dark";
+          var root = document.documentElement;
+          root.setAttribute("data-jm-theme", theme);
+          if (theme === "dark") {
+            root.classList.add("dark");
+          } else {
+            root.classList.remove("dark");
+          }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute("content", theme === "dark" ? "#040914" : "#F4F7FC");
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/maintenance-main.tsx"></script>
+  </body>
+</html>

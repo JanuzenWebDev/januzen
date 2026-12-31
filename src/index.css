@@ -319,9 +319,146 @@ html.theme-transitioning nav {
   .xmas-bulb-warm,
   .animate-fade-in,
   .animate-fade-in-up,
-  .loader-indeterminate {
+  .loader-indeterminate,
+  .jm-drift-a,
+  .jm-drift-b,
+  .jm-orbit-slow,
+  .jm-orbit-reverse,
+  .jm-float-1,
+  .jm-float-2,
+  .jm-float-3,
+  .jm-float-4,
+  .jm-dash-flow,
+  .jm-status-ping {
     animation: none !important;
   }
 }
+
+/* --- Scoped JANUZEN Maintenance Experience Tokens --- */
+.jm-shell {
+  --jm-bg: #040914;
+  --jm-bg-elevated: #081226;
+  --jm-surface: rgba(10, 20, 40, 0.72);
+  --jm-surface-solid: #0b162b;
+  --jm-surface-muted: rgba(17, 33, 61, 0.68);
+  --jm-border: rgba(148, 163, 184, 0.16);
+  --jm-border-strong: rgba(56, 189, 248, 0.36);
+  --jm-ink: #f8fafc;
+  --jm-muted: #94a3b8;
+  --jm-subtle: #64748b;
+  --jm-accent: #38bdf8;
+  --jm-accent-blue: #3b82f6;
+  --jm-accent-cyan: #22d3ee;
+  --jm-accent-soft: rgba(56, 189, 248, 0.12);
+  --jm-success: #10b981;
+  --jm-success-soft: rgba(16, 185, 129, 0.16);
+  --jm-warning: #f59e0b;
+  --jm-warning-soft: rgba(245, 158, 11, 0.16);
+  --jm-danger: #f43f5e;
+  --jm-danger-soft: rgba(244, 63, 94, 0.16);
+  --jm-grid-line: rgba(148, 163, 184, 0.055);
+  --jm-glow-blue: rgba(37, 99, 235, 0.22);
+  --jm-glow-cyan: rgba(34, 211, 238, 0.14);
+  --jm-header-bg: rgba(4, 9, 20, 0.78);
+  --jm-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.65);
+  --jm-card-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.55);
+  --jm-btn-fg: #04101f;
+  background-color: var(--jm-bg);
+  color: var(--jm-ink);
+  color-scheme: dark;
+}
+
+html[data-jm-theme="light"] .jm-shell {
+  --jm-bg: #f4f7fc;
+  --jm-bg-elevated: #eaf0f8;
+  --jm-surface: rgba(255, 255, 255, 0.86);
+  --jm-surface-solid: #ffffff;
+  --jm-surface-muted: #eef3fa;
+  --jm-border: rgba(15, 23, 42, 0.1);
+  --jm-border-strong: rgba(2, 132, 199, 0.42);
+  --jm-ink: #0b1526;
+  --jm-muted: #475569;
+  --jm-subtle: #64748b;
+  --jm-accent: #0284c7;
+  --jm-accent-blue: #2563eb;
+  --jm-accent-cyan: #0891b2;
+  --jm-accent-soft: rgba(2, 132, 199, 0.1);
+  --jm-success: #059669;
+  --jm-success-soft: rgba(5, 150, 105, 0.12);
+  --jm-warning: #d97706;
+  --jm-warning-soft: rgba(217, 119, 6, 0.12);
+  --jm-danger: #e11d48;
+  --jm-danger-soft: rgba(225, 29, 72, 0.12);
+  --jm-grid-line: rgba(15, 23, 42, 0.045);
+  --jm-glow-blue: rgba(37, 99, 235, 0.1);
+  --jm-glow-cyan: rgba(8, 145, 178, 0.09);
+  --jm-header-bg: rgba(244, 247, 252, 0.82);
+  --jm-shadow: 0 24px 60px -24px rgba(15, 23, 42, 0.2);
+  --jm-card-shadow: 0 10px 30px -18px rgba(15, 23, 42, 0.16);
+  --jm-btn-fg: #ffffff;
+  color-scheme: light;
+}
+
+.jm-grid-pattern {
+  background-image:
+    linear-gradient(to right, var(--jm-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--jm-grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 78% 68% at 50% 34%, #000 32%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 78% 68% at 50% 34%, #000 32%, transparent 100%);
+}
+
+.jm-gradient-text {
+  background-image: linear-gradient(115deg, var(--jm-accent-cyan) 0%, var(--jm-accent-blue) 58%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes jmDriftA {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(28px, 18px, 0) scale(1.06); }
+}
+
+@keyframes jmDriftB {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-24px, -16px, 0) scale(1.05); }
+}
+
+@keyframes jmOrbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes jmFloat {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -8px, 0); }
+}
+
+@keyframes jmDashFlow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes jmStatusPing {
+  0% { transform: scale(0.95); opacity: 0.75; }
+  70%, 100% { transform: scale(2.1); opacity: 0; }
+}
+
+.jm-drift-a { animation: jmDriftA 16s ease-in-out infinite; }
+.jm-drift-b { animation: jmDriftB 19s ease-in-out infinite; }
+.jm-orbit-slow { animation: jmOrbit 46s linear infinite; }
+.jm-orbit-reverse { animation: jmOrbit 34s linear infinite reverse; }
+.jm-float-1 { animation: jmFloat 6.2s ease-in-out infinite; }
+.jm-float-2 { animation: jmFloat 7.4s ease-in-out infinite 0.9s; }
+.jm-float-3 { animation: jmFloat 6.8s ease-in-out infinite 1.8s; }
+.jm-float-4 { animation: jmFloat 7.8s ease-in-out infinite 0.4s; }
+.jm-dash-flow { animation: jmDashFlow 2.4s linear infinite; }
+.jm-status-ping { animation: jmStatusPing 2.2s cubic-bezier(0, 0, 0.2, 1) infinite; }
+
+html.jm-scroll-lock {
+  overflow: hidden;
+}
+
 
 
